@@ -10,3 +10,5 @@ LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434")
 LLM_MODEL = os.getenv("LLM_MODEL", "qwen2.5:3b")
 LLM_API_KEY = os.getenv("LLM_API_KEY")  # None if not set
 PORT = int(os.getenv("PORT", "8000"))
+DEFAULT_CONTEXT_DOCS = int(os.getenv("DEFAULT_CONTEXT_DOCS", "3"))
+DEFAULT_TEMPERATURE = float(os.getenv("DEFAULT_TEMPERATURE", "0.7"))

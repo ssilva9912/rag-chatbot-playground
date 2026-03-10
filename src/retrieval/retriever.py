@@ -7,6 +7,7 @@ Seattle University, ARIN 5360
 @version: 3.1.0+w26
 """
 
+import logging
 from typing import Optional
 
 from retrieval.embeddings import DocumentEmbedder
@@ -14,6 +15,8 @@ from retrieval.hybrid import BM25Searcher, HybridSearcher
 from retrieval.loader import DocumentChunker, DocumentLoader
 from retrieval.reranker import CrossEncoderReranker
 from retrieval.store import VectorStore
+
+logger = logging.getLogger(__name__)
 
 
 class DocumentRetriever:
@@ -65,15 +68,21 @@ class DocumentRetriever:
             Number of documents indexed
         """
         before = self.document_count
-        documents = self.loader.load_documents(directory)
-        self.store.add_documents(documents)
+        try:
+            documents = self.loader.load_documents(directory)
+            self.store.add_documents(documents)
 
-        # Store documents for BM25 if hybrid search is enabled
-        if self.use_hybrid and self.bm25_searcher:
-            self.bm25_searcher.index_documents(documents)
+            # Store documents for BM25 if hybrid search is enabled
+            if self.use_hybrid and self.bm25_searcher:
+                self.bm25_searcher.index_documents(documents)
 
-        self._indexed = True
-        return self.document_count - before
+            self._indexed = True
+            count = self.document_count - before
+            logger.info("Indexed %d chunks from '%s'", count, directory)
+            return count
+        except Exception as e:
+            logger.error("Failed to index documents from '%s': %s", directory, e)
+            raise
 
     def search(
         self,
@@ -101,19 +110,31 @@ class DocumentRetriever:
         apply_hybrid = use_hybrid is not False and self.hybrid_searcher is not None
 
         # Get initial semantic search results
-        # Retrieve more initially if we're reranking or using hybrid
         initial_k = max(20, n_results) if apply_reranking else n_results
-        semantic_results = self.store.search(query, n_results=initial_k)
+        try:
+            semantic_results = self.store.search(query, n_results=initial_k)
+        except Exception as e:
+            logger.error("Vector store search failed for query %r: %s", query, e)
+            raise
 
         # Apply fast hybrid search if enabled
         if apply_hybrid and self.hybrid_searcher:
-            results = self.hybrid_searcher.search(query, semantic_results, n_results=n_results)
+            try:
+                results = self.hybrid_searcher.search(query, semantic_results, n_results=n_results)
+            except Exception as e:
+                logger.warning("Hybrid search failed, falling back to semantic: %s", e)
+                results = semantic_results
+
         else:
             results = semantic_results
 
         # Apply slower reranking if enabled once we have the best candidates
         if apply_reranking and self.reranker:
-            results = self.reranker.rerank(query, results, top_k=n_results)
+            try:
+                results = self.reranker.rerank(query, results, top_k=n_results)
+            except Exception as e:
+                logger.warning("Reranking failed, using unreranked results: %s", e)
+                results = results[:n_results]
         else:
             results = results[:n_results]
 

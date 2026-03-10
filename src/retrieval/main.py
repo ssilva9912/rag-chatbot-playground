@@ -18,6 +18,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
 from starlette.staticfiles import StaticFiles
 
+from retrieval.config import DEFAULT_CONTEXT_DOCS, DEFAULT_TEMPERATURE, LLM_BASE_URL, LLM_MODEL
 from retrieval.llm import LLMClient
 from retrieval.rag import RAGSystem
 from retrieval.retriever import DocumentRetriever
@@ -61,9 +62,9 @@ class RAGRequest(BaseModel):
     """Request model for RAG query."""
 
     question: str
-    n_context_docs: int = 3
-    temperature: float = 0.7
-    system_prompt: Optional[str] = None  # Q11: custom system prompt
+    n_context_docs: int = DEFAULT_CONTEXT_DOCS
+    temperature: float = DEFAULT_TEMPERATURE
+    system_prompt: Optional[str] = None
 
 
 class RAGResponse(BaseModel):
@@ -73,7 +74,7 @@ class RAGResponse(BaseModel):
     answer: str
     context: list[dict]
     context_count: int
-    full_prompt: str  # Q12: full prompt preview support
+    full_prompt: str
 
 
 def build_full_prompt(system_prompt: str, question: str, sources: list[dict]) -> str:
@@ -83,7 +84,6 @@ def build_full_prompt(system_prompt: str, question: str, sources: list[dict]) ->
     """
     context_blocks = []
     for i, src in enumerate(sources, start=1):
-        # Be resilient to different source shapes
         meta = src.get("metadata") or {}
         source_name = meta.get("source") or src.get("id") or f"Doc {i}"
         text = src.get("text") or ""
@@ -101,7 +101,6 @@ def build_full_prompt(system_prompt: str, question: str, sources: list[dict]) ->
     )
 
 
-# Define lifespan function to load models on startup
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     try:
@@ -113,12 +112,12 @@ async def lifespan(_app: FastAPI):
         num_docs = retriever.index_documents(docs_dir)
         logger.info(f"Indexed {num_docs} chunks successfully!")
 
-        llm_client = LLMClient(model="qwen2.5:3b", timeout=120.0)
+        llm_client = LLMClient(base_url=LLM_BASE_URL, model=LLM_MODEL, timeout=120.0)
         rag_system = RAGSystem(retriever=retriever, llm_client=llm_client)
         logger.info("RAG system initialized.")
 
     except Exception as e:
-        logger.error(f"Failed to load model: {str(e)}")
+        logger.error(f"Failed to initialize on startup: {str(e)}")
 
     yield
 
@@ -160,7 +159,6 @@ async def search(request: SearchRequest):
             use_hybrid=request.use_hybrid,
             use_reranking=request.use_reranking,
         )
-
         return SearchResponse(query=request.query, results=results, count=len(results))
     except Exception as e:
         logger.error(f"Search error: {str(e)}")
@@ -190,12 +188,15 @@ async def rag_query(request: RAGRequest):
             system_prompt=request.system_prompt,
         )
 
-        # result["sources"] is what you show/cite in UI, and what we use to build full prompt
         sources = result.get("sources", [])
-        system_prompt_used = (
-            request.system_prompt or ""
-        )  # optional; depends on your rag_system defaulting
+        system_prompt_used = request.system_prompt or ""
         full_prompt = build_full_prompt(system_prompt_used, request.question, sources)
+
+        # Surface retrieval/LLM errors as 502 so clients can distinguish them
+        if "error" in result:
+            error_key = result["error"]
+            status = 504 if error_key == "timeout" else 502
+            raise HTTPException(status_code=status, detail=result["answer"])
 
         return RAGResponse(
             question=result["question"],
@@ -205,6 +206,8 @@ async def rag_query(request: RAGRequest):
             full_prompt=full_prompt,
         )
 
+    except HTTPException:
+        raise
     except RuntimeError as e:
         logger.error(f"LLM error during RAG query: {str(e)}")
         raise HTTPException(status_code=502, detail=f"LLM error: {str(e)}")
@@ -224,7 +227,6 @@ async def health_check():
             rag_available=False,
         )
 
-    # rag_available should reflect the RAG system actually being initialized
     return HealthResponse(
         status="healthy",
         message="API is running and ready",

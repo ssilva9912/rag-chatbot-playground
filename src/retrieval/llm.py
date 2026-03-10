@@ -6,17 +6,22 @@ Seattle University, ARIN 5360
 @version: 4.0.0+w26
 """
 
+import logging
 from typing import Optional
 
 import httpx
+
+from retrieval.config import LLM_API_KEY, LLM_BASE_URL, LLM_MODEL
+
+logger = logging.getLogger(__name__)
 
 
 class LLMClient:
     def __init__(
         self,
-        base_url: str = "http://localhost:11434",
-        model: str = "qwen2.5:3b",
-        api_key: Optional[str] = None,
+        base_url: str = LLM_BASE_URL,
+        model: str = LLM_MODEL,
+        api_key: Optional[str] = LLM_API_KEY,
         timeout: float = 30.0,
     ):
         self.base_url = base_url.rstrip("/")
@@ -75,26 +80,26 @@ class LLMClient:
             )
             response.raise_for_status()
         except httpx.TimeoutException:
+            logger.error("LLM request timed out after %.1fs", self.timeout)
             raise RuntimeError(f"Request to LLM timed out after {self.timeout} seconds.")
         except httpx.HTTPStatusError as e:
+            logger.error("LLM HTTP error %s: %s", e.response.status_code, e.response.text)
             raise RuntimeError(
                 f"LLM request failed with status {e.response.status_code}: {e.response.text}"
             )
         except httpx.RequestError as e:
+            logger.error("LLM connection error: %s", e)
             raise RuntimeError(f"LLM request error: {e}")
 
         try:
             data = response.json()
             return data["choices"][0]["message"]["content"]
         except (KeyError, IndexError) as e:
+            logger.error("Unexpected LLM response format: %s | body: %s", e, response.text)
             raise RuntimeError(f"Unexpected response format from LLM: {e}\n{response.text}")
 
     def is_available(self) -> bool:
-        """Check whether the LLM endpoint is reachable.
-
-        Returns:
-            True if the server responds to a GET on /v1/models, False otherwise.
-        """
+        """Check whether the LLM endpoint is reachable."""
         url = f"{self.base_url}/v1/models"
         try:
             response = httpx.get(url, timeout=self.timeout)

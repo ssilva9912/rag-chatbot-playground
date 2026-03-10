@@ -6,10 +6,14 @@ Seattle University, ARIN 5360
 @version: 4.0.0+w26
 """
 
+import logging
 from typing import Optional
 
+from retrieval.config import DEFAULT_CONTEXT_DOCS, DEFAULT_TEMPERATURE
 from retrieval.llm import LLMClient
 from retrieval.retriever import DocumentRetriever
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are a knowledgeable and helpful assistant that answers questions "
@@ -32,7 +36,7 @@ class RAGSystem:
         self,
         retriever: DocumentRetriever,
         llm_client: Optional[LLMClient] = None,
-        n_context_docs: int = 3,
+        n_context_docs: int = DEFAULT_CONTEXT_DOCS,
     ):
         self.retriever = retriever
         self.llm_client = llm_client or LLMClient()
@@ -42,7 +46,7 @@ class RAGSystem:
         self,
         question: str,
         n_results: Optional[int] = None,
-        temperature: float = 0.7,
+        temperature: float = DEFAULT_TEMPERATURE,
         system_prompt: Optional[str] = None,
     ) -> dict:
         """
@@ -56,7 +60,17 @@ class RAGSystem:
         n_docs = n_results if n_results is not None else self.n_context_docs
 
         # Step 1: Retrieve relevant documents
-        retrieved = self.retriever.search(question, n_results=n_docs)
+        try:
+            retrieved = self.retriever.search(question, n_results=n_docs)
+        except Exception as e:
+            logger.error("Retrieval failed for question %r: %s", question, e)
+            return {
+                "question": question,
+                "answer": "I'm sorry, I was unable to retrieve relevant documents. Please try again.",
+                "sources": [],
+                "n_docs_retrieved": 0,
+                "error": "retrieval_failed",
+            }
 
         # Step 2: Build context string from retrieved docs
         context = self._build_context(retrieved)
@@ -66,14 +80,43 @@ class RAGSystem:
 
         # Step 4: Generate answer using LLM
         active_system_prompt = self._get_system_prompt(system_prompt)
-        answer = self.llm_client.generate(
-            prompt=prompt,
-            system_prompt=active_system_prompt,
-            temperature=temperature,
-        )
+        try:
+            answer = self.llm_client.generate(
+                prompt=prompt,
+                system_prompt=active_system_prompt,
+                temperature=temperature,
+            )
+        except RuntimeError as e:
+            error_msg = str(e).lower()
+            if "timed out" in error_msg:
+                logger.error("LLM timed out for question %r", question)
+                answer = "I apologize, but I'm taking too long to respond. Please try again."
+                error_key = "timeout"
+            else:
+                logger.error("LLM error for question %r: %s", question, e)
+                answer = "I'm sorry, the language model is currently unavailable. Please try again later."
+                error_key = "llm_error"
+
+            sources = self._format_sources(retrieved)
+            return {
+                "question": question,
+                "answer": answer,
+                "sources": sources,
+                "n_docs_retrieved": len(retrieved),
+                "error": error_key,
+            }
 
         # Step 5: Return answer with sources
-        sources = [
+        sources = self._format_sources(retrieved)
+        return {
+            "question": question,
+            "answer": answer,
+            "sources": sources,
+            "n_docs_retrieved": len(retrieved),
+        }
+
+    def _format_sources(self, retrieved: list) -> list:
+        return [
             {
                 "id": doc.get("id", ""),
                 "text": doc.get("text", ""),
@@ -82,13 +125,6 @@ class RAGSystem:
             }
             for doc in retrieved
         ]
-
-        return {
-            "question": question,
-            "answer": answer,
-            "sources": sources,
-            "n_docs_retrieved": len(retrieved),
-        }
 
     def _build_context(self, documents: list) -> str:
         """Format retrieved documents into a single context string."""
