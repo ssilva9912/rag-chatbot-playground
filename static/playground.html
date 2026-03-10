@@ -29,6 +29,48 @@ Seattle University, ARIN 5360
       --font-display: 'Syne', sans-serif;
     }
 
+    body.light {
+      --bg: #f4f5f7;
+      --surface: #ffffff;
+      --surface2: #eef0f4;
+      --border: #dde0e8;
+      --text: #1a1d27;
+      --text-dim: #5a6070;
+      --text-muted: #9aa0b0;
+    }
+
+    body.light::before { opacity: 0.15; }
+
+    body.light header {
+      background: rgba(244,245,247,0.92);
+    }
+
+    body.light .chat-input-wrap,
+    body.light .left-panel,
+    body.light .chat-topbar,
+    body.light .chat-input-area {
+      background: rgba(244,245,247,0.85);
+    }
+
+    /* theme toggle button */
+    .theme-toggle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-dim);
+      font-size: 11px;
+      font-family: var(--font-mono);
+      font-weight: 600;
+      cursor: pointer;
+      transition: all .15s;
+      letter-spacing: .5px;
+    }
+    .theme-toggle:hover { border-color: var(--accent); color: var(--accent); }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
@@ -545,6 +587,10 @@ Seattle University, ARIN 5360
       </nav>
     </div>
     <div style="display:flex;gap:10px;align-items:center;">
+      <button class="theme-toggle" id="theme-toggle">
+        <span id="theme-icon">☀</span>
+        <span id="theme-label">Light</span>
+      </button>
       <span id="llm-status" class="badge">CHECKING</span>
       <span class="badge">ARIN 5360</span>
     </div>
@@ -673,7 +719,35 @@ Guidelines:
     }
     nDocsSlider.addEventListener('input', syncHints);
     tempSlider.addEventListener('input',  syncHints);
+
+    /* ── Slider persistence ────────────────────────── */
+    const savedDocs = localStorage.getItem('rag_n_docs');
+    const savedTemp = localStorage.getItem('rag_temperature');
+    if (savedDocs) { nDocsSlider.value = savedDocs; }
+    if (savedTemp) { tempSlider.value  = savedTemp; }
     syncHints();
+
+    nDocsSlider.addEventListener('input', () => localStorage.setItem('rag_n_docs',      nDocsSlider.value));
+    tempSlider.addEventListener('input',  () => localStorage.setItem('rag_temperature', tempSlider.value));
+
+    /* ── Theme toggle ──────────────────────────────── */
+    const themeToggle = document.getElementById('theme-toggle');
+    const themeIcon   = document.getElementById('theme-icon');
+    const themeLabel  = document.getElementById('theme-label');
+
+    function applyTheme(light) {
+      document.body.classList.toggle('light', light);
+      themeIcon.textContent  = light ? '☾' : '☀';
+      themeLabel.textContent = light ? 'Dark' : 'Light';
+    }
+
+    applyTheme(localStorage.getItem('rag_theme') === 'light');
+
+    themeToggle.addEventListener('click', () => {
+      const nowLight = !document.body.classList.contains('light');
+      localStorage.setItem('rag_theme', nowLight ? 'light' : 'dark');
+      applyTheme(nowLight);
+    });
 
     document.getElementById('reset-prompt').addEventListener('click', () => {
       systemPromptEl.value = DEFAULT_SYSTEM_PROMPT;
@@ -883,13 +957,17 @@ Guidelines:
     }
 
     /* ── Send ────────────────────────────────────── */
-    async function send() {
+      async function send() {
       const text = chatInput.value.trim();
       if (!text) return;
 
       chatInput.value = '';
       chatInput.style.height = 'auto';
       sendBtn.disabled = true;
+
+      const history = conversation
+        .filter(m => m.role === 'user' || m.role === 'assistant')
+        .map(m => ({ role: m.role, content: m.content }));
 
       conversation.push({ role: 'user', content: text, ts: nowTs() });
       appendUser(text);
@@ -906,6 +984,7 @@ Guidelines:
             n_context_docs: parseInt(nDocsSlider.value),
             temperature:    parseFloat(tempSlider.value),
             system_prompt:  systemPromptEl.value,
+            history,
           }),
         });
 
@@ -932,6 +1011,7 @@ Guidelines:
         chatInput.focus();
       }
     }
+
 
     /* ── Clear ───────────────────────────────────── */
     document.getElementById('clear-btn').addEventListener('click', () => {
