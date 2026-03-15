@@ -11,7 +11,7 @@ Seattle University, ARIN 5360
 # They cover the logging calls added in the enhanced llm.py.
 
 import logging
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import MagicMock, Mock, patch
 
 import httpx
 import pytest
