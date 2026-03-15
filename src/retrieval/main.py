@@ -9,13 +9,14 @@ Seattle University, ARIN 5360
 
 import logging
 import os
+import uuid
 from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from starlette.middleware.cors import CORSMiddleware
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, StreamingResponse
 from starlette.staticfiles import StaticFiles
 
 from retrieval.config import DEFAULT_CONTEXT_DOCS, DEFAULT_TEMPERATURE, LLM_BASE_URL, LLM_MODEL
@@ -30,6 +31,9 @@ logger = logging.getLogger(__name__)
 # Global instances
 retriever = None
 rag_system = None
+
+# In-memory session store: { session_id: [{"role": ..., "content": ...}, ...] }
+conversation_sessions: dict[str, list] = {}
 
 
 class HealthResponse(BaseModel):
@@ -65,6 +69,7 @@ class RAGRequest(BaseModel):
     n_context_docs: int = DEFAULT_CONTEXT_DOCS
     temperature: float = DEFAULT_TEMPERATURE
     system_prompt: Optional[str] = None
+    session_id: Optional[str] = None  # Client passes this to maintain conversation memory
 
 
 class RAGResponse(BaseModel):
@@ -75,6 +80,7 @@ class RAGResponse(BaseModel):
     context: list[dict]
     context_count: int
     full_prompt: str
+    session_id: str  # Always returned so client can pass it on the next turn
 
 
 def build_full_prompt(system_prompt: str, question: str, sources: list[dict]) -> str:
@@ -161,13 +167,13 @@ async def search(request: SearchRequest):
         )
         return SearchResponse(query=request.query, results=results, count=len(results))
     except Exception as e:
-        logger.error(f"Search error: {str(e)}")
+        logger.error("Search error: %s", e)
         raise HTTPException(status_code=500, detail="Search failed")
 
 
 @app.post("/rag", response_model=RAGResponse)
 async def rag_query(request: RAGRequest):
-    """Answer a question using Retrieval-Augmented Generation."""
+    """Answer a question using Retrieval-Augmented Generation with short-term memory."""
     if rag_system is None:
         raise HTTPException(status_code=503, detail="RAG system not initialized")
 
@@ -180,12 +186,29 @@ async def rag_query(request: RAGRequest):
     if not (0.0 <= request.temperature <= 1.0):
         raise HTTPException(status_code=400, detail="temperature must be between 0.0 and 1.0")
 
+    # Resolve or create session — always initialize so history is stored by reference
+    session_id = request.session_id or str(uuid.uuid4())
+    if session_id not in conversation_sessions:
+        conversation_sessions[session_id] = []
+    history = conversation_sessions[session_id]
+    logger.info(
+        "Session: %s | incoming: %s | history: %d msgs",
+        session_id,
+        request.session_id,
+        len(history),
+    )
+
     try:
+        # Add the current user question BEFORE querying so memory queries
+        # can see the full conversation including this turn
+        history.append({"role": "user", "content": request.question})
+
         result = rag_system.query(
             question=request.question,
             n_results=request.n_context_docs,
             temperature=request.temperature,
             system_prompt=request.system_prompt,
+            conversation_history=history,
         )
 
         sources = result.get("sources", [])
@@ -198,22 +221,89 @@ async def rag_query(request: RAGRequest):
             status = 504 if error_key == "timeout" else 502
             raise HTTPException(status_code=status, detail=result["answer"])
 
+        # Append the assistant response and save session
+        history.append({"role": "assistant", "content": result["answer"]})
+        conversation_sessions[session_id] = history
+
         return RAGResponse(
             question=result["question"],
             answer=result["answer"],
             context=sources,
             context_count=result["n_docs_retrieved"],
             full_prompt=full_prompt,
+            session_id=session_id,
         )
 
     except HTTPException:
         raise
     except RuntimeError as e:
-        logger.error(f"LLM error during RAG query: {str(e)}")
-        raise HTTPException(status_code=502, detail=f"LLM error: {str(e)}")
+        logger.error("LLM error during RAG query: %s", e)
+        raise HTTPException(status_code=502, detail="LLM error: request failed")
     except Exception as e:
-        logger.error(f"RAG query error: {str(e)}")
+        logger.error("RAG query error: %s", e)
         raise HTTPException(status_code=500, detail="RAG query failed")
+
+
+@app.post("/rag/stream")
+async def rag_stream(request: RAGRequest):
+    """Stream a RAG answer token by token — first token arrives immediately."""
+    if rag_system is None:
+        raise HTTPException(status_code=503, detail="RAG system not initialized")
+
+    if not request.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+
+    if request.n_context_docs < 1 or request.n_context_docs > 10:
+        raise HTTPException(status_code=400, detail="n_context_docs must be between 1 and 10")
+
+    if not (0.0 <= request.temperature <= 1.0):
+        raise HTTPException(status_code=400, detail="temperature must be between 0.0 and 1.0")
+
+    # Resolve or create session — always initialize so history is stored by reference
+    session_id = request.session_id or str(uuid.uuid4())
+    if session_id not in conversation_sessions:
+        conversation_sessions[session_id] = []
+    history = conversation_sessions[session_id]
+
+    # Retrieve docs and build prompt
+    retrieved = rag_system.retriever.search(request.question, n_results=request.n_context_docs)
+    context = rag_system._build_context(retrieved)
+    prompt = rag_system._create_prompt(request.question, context)
+    system_prompt = rag_system._get_system_prompt(request.system_prompt)
+
+    # Append user message — assistant message added after streaming completes
+    history.append({"role": "user", "content": request.question})
+
+    def token_generator():
+        full_answer = []
+        try:
+            for token in rag_system.llm_client.generate_stream(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                temperature=request.temperature,
+                # Exclude the current user message — it's already baked into prompt
+                conversation_history=history[:-1],
+            ):
+                full_answer.append(token)
+                yield token
+        except RuntimeError as e:
+            logger.error("Stream error: %s", e)
+            yield "\n[Error: stream interrupted]"
+        finally:
+            # Always save session, even on partial responses
+            answer = "".join(full_answer)
+            if answer:
+                history.append({"role": "assistant", "content": answer})
+                conversation_sessions[session_id] = history
+
+    return StreamingResponse(token_generator(), media_type="text/plain")
+
+
+@app.delete("/rag/session/{session_id}")
+async def clear_session(session_id: str):
+    """Clear conversation history for a given session."""
+    conversation_sessions.pop(session_id, None)
+    return {"session_id": session_id, "cleared": True}
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -238,7 +328,7 @@ async def health_check():
 @app.exception_handler(Exception)
 async def general_exception_handler(_request, exc):
     """Handle unexpected exceptions."""
-    logger.error(f"Unexpected error: {str(exc)}")
+    logger.error("Unexpected error: %s", exc)
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 

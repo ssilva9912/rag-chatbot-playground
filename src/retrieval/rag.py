@@ -27,7 +27,18 @@ DEFAULT_SYSTEM_PROMPT = (
     "4. If the context does not contain enough information to answer the question, "
     "say so honestly and directly — do not guess or fabricate an answer.\n"
     "5. Keep your tone professional, clear, and concise.\n"
-    "6. If multiple sources agree or disagree, note that in your response."
+    "6. Be brief — aim for 2-3 sentences unless the question requires more detail."
+    "7. If multiple sources agree or disagree, note that in your response.\n"
+    "8. You also have access to the conversation history above. "
+    "If the user asks about what was previously discussed, answer using that history directly."
+)
+
+
+MEMORY_SYSTEM_PROMPT = (
+    "You are a helpful assistant with access to the conversation history. "
+    "Answer questions about what has been discussed in this conversation based solely on the conversation history provided. "
+    "Be accurate and specific — reference the actual questions and answers from the history. "
+    "Do not make up or hallucinate any part of the conversation."
 )
 
 
@@ -42,24 +53,85 @@ class RAGSystem:
         self.llm_client = llm_client or LLMClient()
         self.n_context_docs = n_context_docs
 
+    MEMORY_KEYWORDS = [
+        "we talked",
+        "we discussed",
+        "first question",
+        "how many",
+        "summarize our",
+        "our conversation",
+        "what did we",
+        "what have we",
+        "previously discussed",
+        "earlier in",
+        "start of our",
+        "beginning of our",
+    ]
+
+    def _is_memory_query(self, question: str) -> bool:
+        """Return True if the question is about the conversation itself, not the documents."""
+        q = question.lower()
+        return any(kw in q for kw in self.MEMORY_KEYWORDS)
+
     def query(
         self,
         question: str,
         n_results: Optional[int] = None,
         temperature: float = DEFAULT_TEMPERATURE,
         system_prompt: Optional[str] = None,
+        conversation_history: Optional[list] = None,
     ) -> dict:
         """
         RAG Pipeline:
-        1. Retrieve relevant documents
-        2. Build context from documents
-        3. Create prompt with context
-        4. Generate answer using LLM
-        5. Return answer with sources
+        1. Trim conversation history to stay within token budget
+        2. Check if query is about the conversation itself (skip retrieval if so)
+        3. Retrieve relevant documents (skipped for memory queries)
+        4. Build context from documents
+        5. Create prompt with context
+        6. Generate answer using LLM (with history)
+        7. Return answer with sources
         """
         n_docs = n_results if n_results is not None else self.n_context_docs
 
-        # Step 1: Retrieve relevant documents
+        # Step 1: Trim history to stay within token budget
+        history = self._trim_history(conversation_history or [])
+
+        # Step 2: Skip retrieval entirely for memory/meta questions
+        if self._is_memory_query(question):
+            logger.info("Memory query detected — skipping retrieval for %r", question)
+            # history already has the current user message appended by main.py,
+            # so pass history WITHOUT the last user message as conversation_history,
+            # and let the prompt carry the actual question
+            history_without_current = (
+                history[:-1] if history and history[-1].get("role") == "user" else history
+            )
+            logger.info(
+                "Memory query history (%d messages): %s",
+                len(history_without_current),
+                [m.get("role") for m in history_without_current],
+            )
+            prompt = self._create_memory_prompt(question)
+            try:
+                answer = self.llm_client.generate(
+                    prompt=prompt,
+                    system_prompt=MEMORY_SYSTEM_PROMPT,
+                    temperature=temperature,
+                    conversation_history=history_without_current,
+                )
+            except RuntimeError as e:
+                error_msg = str(e).lower()
+                error_key = "timeout" if "timed out" in error_msg else "llm_error"
+                answer = "I apologize, but I was unable to process your request. Please try again."
+                return {
+                    "question": question,
+                    "answer": answer,
+                    "sources": [],
+                    "n_docs_retrieved": 0,
+                    "error": error_key,
+                }
+            return {"question": question, "answer": answer, "sources": [], "n_docs_retrieved": 0}
+
+        # Step 3: Retrieve relevant documents
         try:
             retrieved = self.retriever.search(question, n_results=n_docs)
         except Exception as e:
@@ -72,19 +144,20 @@ class RAGSystem:
                 "error": "retrieval_failed",
             }
 
-        # Step 2: Build context string from retrieved docs
+        # Step 4: Build context string from retrieved docs
         context = self._build_context(retrieved)
 
-        # Step 3: Create prompt with context and question
+        # Step 5: Create prompt with context and question
         prompt = self._create_prompt(question, context)
 
-        # Step 4: Generate answer using LLM
+        # Step 6: Generate answer using LLM
         active_system_prompt = self._get_system_prompt(system_prompt)
         try:
             answer = self.llm_client.generate(
                 prompt=prompt,
                 system_prompt=active_system_prompt,
                 temperature=temperature,
+                conversation_history=history,
             )
         except RuntimeError as e:
             error_msg = str(e).lower()
@@ -106,7 +179,7 @@ class RAGSystem:
                 "error": error_key,
             }
 
-        # Step 5: Return answer with sources
+        # Step 7: Return answer with sources
         sources = self._format_sources(retrieved)
         return {
             "question": question,
@@ -114,6 +187,22 @@ class RAGSystem:
             "sources": sources,
             "n_docs_retrieved": len(retrieved),
         }
+
+    def _trim_history(self, history: list, max_tokens: int = 1000) -> list:
+        """Trim history from the front until it fits within the token budget.
+        Drops oldest user+assistant pairs together to keep history coherent.
+        Modifies the list in-place to preserve the original reference.
+        """
+        while self._count_tokens(history) > max_tokens:
+            if len(history) < 2:
+                break
+            del history[0:2]  # drop oldest user+assistant pair in-place
+        return history
+
+    def _count_tokens(self, history: list) -> int:
+        """Rough token estimate — 1 token ≈ 4 characters."""
+        total = sum(len(m.get("content", "")) for m in history)
+        return total // 4
 
     def _format_sources(self, retrieved: list) -> list:
         return [
@@ -146,8 +235,22 @@ class RAGSystem:
 
 {context}
 
-Based on the context above, please answer the following question.
-If the context doesn't contain enough information, say so.
+Note: You also have access to the conversation history in this session.
+If the user's question refers to something discussed earlier in this conversation,
+answer from that history — do not search the documents for it.
+
+Question: {question}
+
+Answer:"""
+
+    def _create_memory_prompt(self, question: str) -> str:
+        """Prompt for questions purely about the conversation history — no document context."""
+        return f"""You have access to the full conversation history above as a series of user and assistant messages.
+Each "user" message is a question the user asked, and each "assistant" message is your response.
+Count ONLY the "user" messages in the history to answer questions about how many questions were asked.
+Do not count the current question being asked right now.
+Answer the following question using ONLY what is in that conversation history.
+Do not say you cannot see the history — it is provided to you as the messages above.
 
 Question: {question}
 

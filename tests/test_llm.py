@@ -11,7 +11,7 @@ Seattle University, ARIN 5360
 # They cover the logging calls added in the enhanced llm.py.
 
 import logging
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, MagicMock
 
 import httpx
 import pytest
@@ -90,3 +90,110 @@ class TestConfigDefaults:
 
         client = LLMClient()
         assert client.model == LLM_MODEL
+
+
+class TestGenerateStream:
+    """Verify generate_stream yields tokens and handles errors correctly."""
+
+    def setup_method(self):
+        self.client = LLMClient()
+
+    def _make_stream_response(self, tokens):
+        """Build a mock streaming response from a list of token strings."""
+        lines = []
+        for token in tokens:
+            import json
+            chunk = {"choices": [{"delta": {"content": token}}]}
+            lines.append(f"data: {json.dumps(chunk)}")
+        lines.append("data: [DONE]")
+
+        mock_response = MagicMock()
+        mock_response.raise_for_status = Mock()
+        mock_response.iter_lines.return_value = iter(lines)
+        mock_response.__enter__ = lambda s: s
+        mock_response.__exit__ = Mock(return_value=False)
+        return mock_response
+
+    @patch("retrieval.llm.httpx.stream")
+    def test_stream_yields_tokens(self, mock_stream):
+        mock_stream.return_value = self._make_stream_response(["Hello", " world", "!"])
+
+        tokens = list(self.client.generate_stream("hi"))
+
+        assert tokens == ["Hello", " world", "!"]
+
+    @patch("retrieval.llm.httpx.stream")
+    def test_stream_with_system_prompt(self, mock_stream):
+        mock_stream.return_value = self._make_stream_response(["Hi"])
+
+        tokens = list(self.client.generate_stream("hi", system_prompt="You are helpful."))
+
+        assert tokens == ["Hi"]
+        call_kwargs = mock_stream.call_args
+        messages = call_kwargs[1]["json"]["messages"]
+        assert messages[0]["role"] == "system"
+        assert messages[0]["content"] == "You are helpful."
+
+    @patch("retrieval.llm.httpx.stream")
+    def test_stream_with_conversation_history(self, mock_stream):
+        mock_stream.return_value = self._make_stream_response(["Sure"])
+
+        history = [
+            {"role": "user", "content": "previous question"},
+            {"role": "assistant", "content": "previous answer"},
+        ]
+        tokens = list(self.client.generate_stream("follow up", conversation_history=history))
+
+        assert tokens == ["Sure"]
+        call_kwargs = mock_stream.call_args
+        messages = call_kwargs[1]["json"]["messages"]
+        roles = [m["role"] for m in messages]
+        assert "user" in roles
+        assert "assistant" in roles
+
+    @patch("retrieval.llm.httpx.stream")
+    def test_stream_timeout_raises_runtime_error(self, mock_stream):
+        mock_stream.side_effect = httpx.TimeoutException("timed out")
+
+        with pytest.raises(RuntimeError, match="timed out"):
+            list(self.client.generate_stream("hi"))
+
+    @patch("retrieval.llm.httpx.stream")
+    def test_stream_http_error_raises_runtime_error(self, mock_stream):
+        mock_response = MagicMock()
+        mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "500", request=Mock(), response=Mock(status_code=500, text="error")
+        )
+        mock_response.__enter__ = lambda s: s
+        mock_response.__exit__ = Mock(return_value=False)
+        mock_stream.return_value = mock_response
+
+        with pytest.raises(RuntimeError, match="500"):
+            list(self.client.generate_stream("hi"))
+
+    @patch("retrieval.llm.httpx.stream")
+    def test_stream_skips_malformed_chunks(self, mock_stream):
+        """Malformed JSON lines should be silently skipped."""
+        lines = [
+            "data: not valid json",
+            'data: {"choices": [{"delta": {"content": "ok"}}]}',
+            "data: [DONE]",
+        ]
+        mock_response = MagicMock()
+        mock_response.raise_for_status = Mock()
+        mock_response.iter_lines.return_value = iter(lines)
+        mock_response.__enter__ = lambda s: s
+        mock_response.__exit__ = Mock(return_value=False)
+        mock_stream.return_value = mock_response
+
+        tokens = list(self.client.generate_stream("hi"))
+        assert tokens == ["ok"]
+
+    @patch("retrieval.llm.httpx.stream")
+    def test_stream_sets_stream_true_in_payload(self, mock_stream):
+        mock_stream.return_value = self._make_stream_response(["hi"])
+
+        list(self.client.generate_stream("hello"))
+
+        call_kwargs = mock_stream.call_args
+        assert call_kwargs[1]["json"]["stream"] is True

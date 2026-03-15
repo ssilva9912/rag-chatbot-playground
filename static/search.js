@@ -1,6 +1,7 @@
 // Store searches in memory (clears on page refresh)
 let questionHistory = [];
 let currentResults = [];  // Track current results for export
+let currentSessionId = null;  // Short-term memory session ID
 
 // Q11: Default system prompt (matches rag.py DEFAULT_SYSTEM_PROMPT)
 const DEFAULT_SYSTEM_PROMPT = `You are a knowledgeable and helpful assistant that answers questions using only the context documents provided to you.
@@ -11,7 +12,8 @@ Guidelines:
 3. If the context contains partial information, share what is available and clearly note what is missing or unclear.
 4. If the context does not contain enough information to answer the question, say so honestly and directly — do not guess or fabricate an answer.
 5. Keep your tone professional, clear, and concise.
-6. If multiple sources agree or disagree, note that in your response.`;
+6. If multiple sources agree or disagree, note that in your response.
+7. You also have access to the conversation history above. If the user asks about what was previously discussed, answer using that history directly.`;
 
 // Q11: Load system prompt from localStorage on page load
 function loadSystemPrompt() {
@@ -137,23 +139,52 @@ async function performSearch() {
     }
 }
 
-// Q11: RAG query function that passes the custom system prompt
+// RAG query function — maintains session_id across turns for short-term memory
 async function performRAGQuery(question) {
     const systemPrompt = getSystemPrompt();
     const nResults = parseInt(document.getElementById('numResults').value, 10) || 3;
 
+    const body = {
+        question: question,
+        n_context_docs: Math.min(nResults, 10),
+        temperature: 0.7,
+        system_prompt: systemPrompt,
+    };
+
+    // Send session_id if we have one so the backend can look up history
+    if (currentSessionId) {
+        body.session_id = currentSessionId;
+    }
+
     const response = await fetch('/rag', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-            question: question,
-            n_context_docs: Math.min(nResults, 10),
-            temperature: 0.7,
-            system_prompt: systemPrompt  // Q11: send custom system prompt
-        })
+        body: JSON.stringify(body)
     });
 
-    return await response.json();
+    const data = await response.json();
+
+    // Store the session_id returned by the backend for the next turn
+    if (data.session_id) {
+        currentSessionId = data.session_id;
+    }
+
+    return data;
+}
+
+/**
+ * Clear conversation memory and start a fresh session.
+ * Calls the backend DELETE endpoint, then resets the local session ID.
+ */
+async function clearConversationMemory() {
+    if (currentSessionId) {
+        try {
+            await fetch(`/rag/session/${currentSessionId}`, { method: 'DELETE' });
+        } catch (_) {
+            // Best-effort — even if it fails, reset locally
+        }
+        currentSessionId = null;
+    }
 }
 
 // Get health status from the server and show it in the health-status div
@@ -277,12 +308,13 @@ function loadHistoryItem(index) {
 }
 
 /**
- * Clear all search history
+ * Clear all search history and conversation memory
  */
 function clearHistory() {
-    if (confirm('Clear all search history?')) {
+    if (confirm('Clear all search history and conversation memory?')) {
         questionHistory = [];
         currentResults = [];
+        clearConversationMemory();
         renderHistory();
         document.getElementById('results').innerHTML =
             '<div class="empty-state">Enter a query to search</div>';

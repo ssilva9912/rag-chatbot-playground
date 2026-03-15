@@ -52,7 +52,6 @@ Seattle University, ARIN 5360
       background: rgba(244,245,247,0.85);
     }
 
-    /* theme toggle button */
     .theme-toggle {
       display: flex;
       align-items: center;
@@ -147,7 +146,6 @@ Seattle University, ARIN 5360
       height: calc(100vh - 57px);
     }
 
-    /* ── Left panel (unchanged) ─────────────────────── */
     .left-panel {
       border-right: 1px solid var(--border);
       overflow-y: auto;
@@ -240,7 +238,6 @@ Seattle University, ARIN 5360
     .btn-outline { background: transparent; color: var(--accent2); border-color: rgba(79,159,255,0.3); }
     .btn-outline:hover { background: rgba(79,159,255,0.08); border-color: var(--accent2); }
 
-    /* ── Modal (unchanged) ──────────────────────────── */
     .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px); z-index: 100; align-items: center; justify-content: center; }
     .modal-overlay.open { display: flex; }
     .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; width: 90%; max-width: 700px; max-height: 80vh; display: flex; flex-direction: column; animation: fadeIn 0.2s ease; }
@@ -253,9 +250,6 @@ Seattle University, ARIN 5360
 
     @keyframes fadeIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
 
-    /* ══════════════════════════════════════════════════
-       CHAT RIGHT PANEL
-    ══════════════════════════════════════════════════ */
     .right-panel {
       display: flex;
       flex-direction: column;
@@ -264,7 +258,6 @@ Seattle University, ARIN 5360
       overflow: hidden;
     }
 
-    /* top bar */
     .chat-topbar {
       display: flex;
       align-items: center;
@@ -307,7 +300,6 @@ Seattle University, ARIN 5360
     .topbar-btn:hover { border-color: var(--accent2); color: var(--accent2); }
     .topbar-btn.danger:hover { border-color: var(--accent3); color: var(--accent3); }
 
-    /* thread */
     .chat-thread {
       flex: 1;
       overflow-y: auto;
@@ -320,7 +312,6 @@ Seattle University, ARIN 5360
     .chat-thread::-webkit-scrollbar { width: 4px; }
     .chat-thread::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
 
-    /* welcome */
     .chat-welcome {
       flex: 1;
       display: flex;
@@ -336,7 +327,6 @@ Seattle University, ARIN 5360
     .chat-welcome h3 { font-family: var(--font-display); font-size: 14px; font-weight: 700; letter-spacing: 1px; color: var(--text-dim); margin: 0; }
     .chat-welcome p  { font-size: 11px; color: var(--text-muted); max-width: 280px; line-height: 1.7; margin: 0; }
 
-    /* message rows */
     .msg-row {
       display: flex;
       flex-direction: column;
@@ -404,7 +394,6 @@ Seattle University, ARIN 5360
     .msg-row.user      .msg-time { text-align: right; }
     .msg-row.assistant .msg-time { text-align: left;  }
 
-    /* meta strip on assistant message */
     .msg-meta {
       display: flex;
       gap: 10px;
@@ -417,7 +406,6 @@ Seattle University, ARIN 5360
     }
     .msg-meta strong { color: var(--accent); font-weight: 600; }
 
-    /* sources accordion */
     .msg-sources { max-width: 86%; }
     .sources-toggle {
       display: flex;
@@ -486,7 +474,6 @@ Seattle University, ARIN 5360
     .source-card.expanded .source-preview { display: none; }
     .source-card.expanded .source-full    { display: block; }
 
-    /* typing indicator */
     .typing-bubble {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -512,7 +499,6 @@ Seattle University, ARIN 5360
       30%          { transform: translateY(-5px); opacity: 1;  }
     }
 
-    /* input area */
     .chat-input-area {
       padding: 14px 20px 16px;
       border-top: 1px solid var(--border);
@@ -598,7 +584,6 @@ Seattle University, ARIN 5360
 
   <div class="layout">
 
-    <!-- ── LEFT PANEL (unchanged) ──────────────────── -->
     <div class="left-panel">
       <div class="section">
         <div class="section-title">Parameters</div>
@@ -628,10 +613,8 @@ Seattle University, ARIN 5360
       </div>
     </div>
 
-    <!-- ── RIGHT PANEL — chat UI ───────────────────── -->
     <div class="right-panel">
 
-      <!-- top bar -->
       <div class="chat-topbar">
         <div class="chat-topbar-title">Conversation</div>
         <div class="chat-topbar-actions">
@@ -646,7 +629,6 @@ Seattle University, ARIN 5360
         </div>
       </div>
 
-      <!-- thread -->
       <div class="chat-thread" id="chat-thread">
         <div class="chat-welcome" id="chat-welcome">
           <div class="welcome-icon">◈</div>
@@ -655,7 +637,6 @@ Seattle University, ARIN 5360
         </div>
       </div>
 
-      <!-- input -->
       <div class="chat-input-area">
         <div class="chat-input-wrap">
           <textarea
@@ -678,7 +659,6 @@ Seattle University, ARIN 5360
     </div>
   </div>
 
-  <!-- modal (unchanged) -->
   <div class="modal-overlay" id="modal-overlay">
     <div class="modal">
       <div class="modal-header">
@@ -690,9 +670,6 @@ Seattle University, ARIN 5360
   </div>
 
   <script>
-    /* ══════════════════════════════════════════════════
-       LEFT PANEL — sliders, system prompt, modal
-    ══════════════════════════════════════════════════ */
     const DEFAULT_SYSTEM_PROMPT =
 `You are a knowledgeable and helpful assistant that answers questions using only the context documents provided to you.
 
@@ -720,7 +697,6 @@ Guidelines:
     nDocsSlider.addEventListener('input', syncHints);
     tempSlider.addEventListener('input',  syncHints);
 
-    /* ── Slider persistence ────────────────────────── */
     const savedDocs = localStorage.getItem('rag_n_docs');
     const savedTemp = localStorage.getItem('rag_temperature');
     if (savedDocs) { nDocsSlider.value = savedDocs; }
@@ -730,7 +706,6 @@ Guidelines:
     nDocsSlider.addEventListener('input', () => localStorage.setItem('rag_n_docs',      nDocsSlider.value));
     tempSlider.addEventListener('input',  () => localStorage.setItem('rag_temperature', tempSlider.value));
 
-    /* ── Theme toggle ──────────────────────────────── */
     const themeToggle = document.getElementById('theme-toggle');
     const themeIcon   = document.getElementById('theme-icon');
     const themeLabel  = document.getElementById('theme-label');
@@ -770,7 +745,6 @@ Guidelines:
         document.getElementById('modal-overlay').classList.remove('open');
     });
 
-    /* ── Health check ──────────────────────────────── */
     async function checkHealth() {
       const badge = document.getElementById('llm-status');
       try {
@@ -793,26 +767,24 @@ Guidelines:
        CHAT ENGINE
     ══════════════════════════════════════════════════ */
     const conversation = [];
+    let sessionId = null;  // tracks backend session for conversation memory
 
     const thread    = document.getElementById('chat-thread');
     const welcome   = document.getElementById('chat-welcome');
     const chatInput = document.getElementById('chat-input');
     const sendBtn   = document.getElementById('send-btn');
 
-    /* auto-grow textarea */
     chatInput.addEventListener('input', () => {
       chatInput.style.height = 'auto';
       chatInput.style.height = Math.min(chatInput.scrollHeight, 140) + 'px';
     });
 
-    /* keyboard shortcut */
     chatInput.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
     });
 
     sendBtn.addEventListener('click', send);
 
-    /* ── Helpers ─────────────────────────────────── */
     function nowTs() {
       return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
@@ -831,7 +803,6 @@ Guidelines:
       return esc(text).replace(/\[(.*?)\]/g, '<span class="citation">[$1]</span>');
     }
 
-    /* ── Append user bubble ──────────────────────── */
     function appendUser(text) {
       hideWelcome();
       const row = document.createElement('div');
@@ -846,7 +817,6 @@ Guidelines:
       scrollBottom();
     }
 
-    /* ── Typing indicator ────────────────────────── */
     function appendTyping() {
       const row = document.createElement('div');
       row.className = 'msg-row assistant';
@@ -867,7 +837,6 @@ Guidelines:
       document.getElementById('typing-indicator')?.remove();
     }
 
-    /* ── Append assistant bubble ─────────────────── */
     function appendAssistant(data, elapsed) {
       const answer  = data.answer || data.response || '(no answer)';
       const context = data.context || data.results  || data.sources || [];
@@ -890,14 +859,12 @@ Guidelines:
         ${buildSourcesHtml(context)}
         <div class="msg-time">${ts}</div>`;
 
-      /* wire sources accordion */
       const toggle = row.querySelector('.sources-toggle');
       const body   = row.querySelector('.sources-body');
       toggle?.addEventListener('click', () => {
         const open = body.classList.toggle('open');
         toggle.setAttribute('aria-expanded', String(open));
       });
-      /* wire card expand */
       row.querySelectorAll('.source-card').forEach(card => {
         card.addEventListener('click', () => card.classList.toggle('expanded'));
       });
@@ -908,7 +875,6 @@ Guidelines:
       conversation.push({ role: 'assistant', content: answer, sources: context, ts });
     }
 
-    /* ── Build sources HTML ──────────────────────── */
     function buildSourcesHtml(context) {
       if (!context || !context.length) return '';
 
@@ -942,7 +908,6 @@ Guidelines:
         </div>`;
     }
 
-    /* ── Append error bubble ─────────────────────── */
     function appendError(msg) {
       const row = document.createElement('div');
       row.className = 'msg-row assistant';
@@ -956,18 +921,13 @@ Guidelines:
       scrollBottom();
     }
 
-    /* ── Send ────────────────────────────────────── */
-      async function send() {
+    async function send() {
       const text = chatInput.value.trim();
       if (!text) return;
 
       chatInput.value = '';
       chatInput.style.height = 'auto';
       sendBtn.disabled = true;
-
-      const history = conversation
-        .filter(m => m.role === 'user' || m.role === 'assistant')
-        .map(m => ({ role: m.role, content: m.content }));
 
       conversation.push({ role: 'user', content: text, ts: nowTs() });
       appendUser(text);
@@ -984,7 +944,7 @@ Guidelines:
             n_context_docs: parseInt(nDocsSlider.value),
             temperature:    parseFloat(tempSlider.value),
             system_prompt:  systemPromptEl.value,
-            history,
+            session_id:     sessionId,  // send session_id on every request
           }),
         });
 
@@ -996,6 +956,12 @@ Guidelines:
         }
 
         const data = await res.json();
+
+        // save session_id for next turn
+        if (data.session_id) {
+          sessionId = data.session_id;
+        }
+
         removeTyping();
         appendAssistant(data, elapsed);
 
@@ -1012,15 +978,17 @@ Guidelines:
       }
     }
 
-
-    /* ── Clear ───────────────────────────────────── */
     document.getElementById('clear-btn').addEventListener('click', () => {
+      // reset session so next conversation starts fresh
+      if (sessionId) {
+        fetch(`/rag/session/${sessionId}`, { method: 'DELETE' }).catch(() => {});
+        sessionId = null;
+      }
       conversation.length = 0;
       thread.querySelectorAll('.msg-row').forEach(r => r.remove());
       if (welcome) welcome.style.display = '';
     });
 
-    /* ── Export ──────────────────────────────────── */
     document.getElementById('export-btn').addEventListener('click', () => {
       if (!conversation.length) { alert('Nothing to export yet.'); return; }
       const fmt = prompt('Export format: text or json', 'text');
