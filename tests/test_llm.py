@@ -103,6 +103,7 @@ class TestGenerateStream:
         lines = []
         for token in tokens:
             import json
+
             chunk = {"choices": [{"delta": {"content": token}}]}
             lines.append(f"data: {json.dumps(chunk)}")
         lines.append("data: [DONE]")
