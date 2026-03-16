@@ -1,29 +1,40 @@
 [![CI](https://github.com/AartiDashore/lab5/actions/workflows/ci.yml/badge.svg)](https://github.com/AartiDashore/lab5/actions/workflows/ci.yml)
 
-# Lab 6: RAG System with Ollama
-This lab extends the document retrieval system from Lab 5 into a full Retrieval-Augmented Generation (RAG) pipeline. It integrates a local LLM via Ollama to answer questions grounded in your indexed documents, and adds an interactive LLM Playground interface for prompt engineering.
+# P3 RAG Chatbot
+This project extends the RAG pipeline from Lab 6 with backend upgrades, persistent session memory, and a fully interactive LLM Playground. It builds on the existing document retrieval and LLM integration to support multi-turn conversations grounded in your indexed documents.
 
+## P3: Streaming & Session Memory
 
-Lab 5: CI/CD Pipeline & Web Interface
-
-The lab extends the document retrieval system with an automated CI/CD pipeline as well.
-Interactive Github actions are used to enforce code quality and reliability.
-This is done by automated testing and linting.
-The web interface provides a expanded front end for submitting queries and viewing and exporting retrieval results.
+P3 introduces persistent session memory, allowing the LLM to track conversation history across turns and answer follow-up questions based on what was previously discussed. Memory queries are automatically detected and handled without retrieving documents, keeping responses accurate and efficient.
 
 ## Feature Progression
 
-| Feature | Lab 3 | Lab 4 | P2 | Lab 5 | Lab 6 |
-|---------|-------|-------|-----|-------|-----|
-| **Text file support** | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **PDF support** | ❌ | ✅ | ✅ | ✅ | ✅ |
-| **Document chunking** | ❌ | ✅ | ✅ | ✅ | ✅ |
-| **Semantic search** | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Cross-encoder reranking** | ❌ | ❌ | ✅ | ✅ | ✅ |
-| **Hybrid search (RRF+BM25)** | ❌ | ❌ | ✅* | ✅* | ✅* |
-| **CI/CD Pipeline** | ❌ | ❌ | ❌ | ✅ | ✅ |
-| **RAG with LLM** | ❌ | ❌ | ❌ | ❌ | ✅ |
-| **LLM Playground UI** | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Feature | Lab 3 | Lab 4 | P2 | Lab 5 | Lab 6 | P3 |
+|---------|-------|-------|-----|-------|-----|----|
+| **Text file support** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **PDF support** | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Document chunking** | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Semantic search** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Cross-encoder reranking** | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| **Hybrid search (RRF+BM25)** | ❌ | ❌ | ✅* | ✅* | ✅* | ✅* |
+| **CI/CD Pipeline** | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| **RAG with LLM** | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| **LLM Playground UI** | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| **Streaming responses** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **Session memory** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **System prompt customization** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+
+
+### New Features in P3
+
+- LLM model switched to llama3.1:8b
+- Streaming Responses: New /rag/stream endpoint streams tokens as they are generated, reducing perceived latency
+- Session Memory: Conversation history is now persisted across turns using session IDs, enabling multi-turn dialogue
+- Memory Query Detection: Automatically detects questions about the conversation itself and skips document retrieval
+- System Prompt Customization: Users can modify the system prompt directly from the UI and changes persist via localStorage
+- LLM Model Configuration: LLM_MODEL is now configurable via environment variable instead of being hardcoded
+- Token Budget Management: Conversation history is trimmed in-place to stay within token limits without breaking session references
+
 
 
 ### New Features in Lab 6
@@ -250,11 +261,11 @@ A passing workflow indicates all code quality and test checks succeeded.
 ## Project Structure
 
 ```
-lab5/
+P3/
 │ 
 ├──.github/
 │    └── worflows/
-│        └──ci.yml # New
+│        └──ci.yml 
 │ 
 ├── .env.example
 │ 
@@ -280,7 +291,7 @@ lab5/
 │   └── data/              
 ├── static/
 │   ├── index.html # ENHANCED
-│   ├── search.js  # NEW
+│   ├── search.js  # ENHANCED
 │   └── style.css  # ENHANCED
 │               # Web interface
 ├── documents/             # Sample documents
