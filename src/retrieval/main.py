@@ -392,6 +392,7 @@ async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, obj
         "results": results,
     }
 
+
 @app.get("/documents")
 async def list_documents():
     """List all documents in the documents directory."""
