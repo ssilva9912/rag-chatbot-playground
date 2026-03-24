@@ -21,15 +21,9 @@ from retrieval.retriever import DocumentRetriever
 
 @pytest.fixture
 def sample_directory(tmp_path):
-    (tmp_path / "doc1.txt").write_text(
-        "Python is a programming language", encoding="utf-8"
-    )
-    (tmp_path / "doc2.txt").write_text(
-        "Machine learning uses neural networks", encoding="utf-8"
-    )
-    (tmp_path / "doc3.txt").write_text(
-        "Vector databases store embeddings", encoding="utf-8"
-    )
+    (tmp_path / "doc1.txt").write_text("Python is a programming language", encoding="utf-8")
+    (tmp_path / "doc2.txt").write_text("Machine learning uses neural networks", encoding="utf-8")
+    (tmp_path / "doc3.txt").write_text("Vector databases store embeddings", encoding="utf-8")
     return str(tmp_path)
 
 
@@ -45,9 +39,7 @@ class TestHybridSearchDegradation:
     """Hybrid search failure should fall back to semantic results, not raise."""
 
     def test_hybrid_failure_falls_back_silently(self, indexed_retriever):
-        indexed_retriever.hybrid_searcher.search = MagicMock(
-            side_effect=Exception("BM25 exploded")
-        )
+        indexed_retriever.hybrid_searcher.search = MagicMock(side_effect=Exception("BM25 exploded"))
 
         results = indexed_retriever.search("Python", n_results=2)
 
@@ -55,9 +47,7 @@ class TestHybridSearchDegradation:
         assert len(results) > 0
 
     def test_hybrid_failure_logs_warning(self, indexed_retriever, caplog):
-        indexed_retriever.hybrid_searcher.search = MagicMock(
-            side_effect=Exception("BM25 exploded")
-        )
+        indexed_retriever.hybrid_searcher.search = MagicMock(side_effect=Exception("BM25 exploded"))
 
         with caplog.at_level(logging.WARNING, logger="retrieval.retriever"):
             indexed_retriever.search("Python", n_results=2)

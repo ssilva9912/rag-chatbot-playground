@@ -6,9 +6,9 @@ Seattle University, ARIN 5360
 @see: https://catalog.seattleu.edu/preview_course_nopop.php?catoid=55&coid=190380
 @version: 2.0.0+w26
 """
+
 import logging
 import os
-import shutil
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -305,7 +305,7 @@ async def rag_stream(request: RAGRequest):
 
 
 @app.post("/documents/upload")
-async def upload_documents(files: list[UploadFile] = File(...)):
+async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, object]:
     """Upload one or more PDF or TXT files to index into the vector store."""
     if retriever is None:
         raise HTTPException(status_code=503, detail="Retriever not initialized")
@@ -313,61 +313,84 @@ async def upload_documents(files: list[UploadFile] = File(...)):
     allowed = {".pdf", ".txt"}
     DOCS_DIR.mkdir(exist_ok=True)
 
-    results = []
-    for file in files:
-        suffix = Path(file.filename).suffix.lower()
+    results: list[dict[str, object]] = []
 
-        # Validate file type
-        if suffix not in allowed:
-            results.append({
-                "filename": file.filename,
-                "status": "rejected",
-                "reason": f"unsupported file type '{suffix}' — only .pdf and .txt allowed",
-            })
+    for file in files:
+        filename = file.filename
+        if not filename:
+            results.append(
+                {
+                    "filename": None,
+                    "status": "rejected",
+                    "reason": "Missing filename",
+                }
+            )
             continue
 
-        # Validate file size
+        suffix = Path(filename).suffix.lower()
+
+        if suffix not in allowed:
+            results.append(
+                {
+                    "filename": filename,
+                    "status": "rejected",
+                    "reason": f"unsupported file type '{suffix}' — only .pdf and .txt allowed",
+                }
+            )
+            continue
+
         contents = await file.read()
         if len(contents) > MAX_FILE_SIZE:
-            results.append({
-                "filename": file.filename,
-                "status": "rejected",
-                "reason": f"file too large — max size is {MAX_FILE_SIZE // (1024*1024)}MB",
-            })
+            results.append(
+                {
+                    "filename": filename,
+                    "status": "rejected",
+                    "reason": f"file too large — max size is {MAX_FILE_SIZE // (1024 * 1024)}MB",
+                }
+            )
             continue
 
-        dest = DOCS_DIR / file.filename
+        dest = DOCS_DIR / filename
 
-        # Handle duplicates
         if dest.exists():
-            results.append({
-                "filename": file.filename,
-                "status": "skipped",
-                "reason": "file already exists",
-            })
+            results.append(
+                {
+                    "filename": filename,
+                    "status": "skipped",
+                    "reason": "file already exists",
+                }
+            )
             continue
 
         try:
             dest.write_bytes(contents)
             chunks = retriever.index_file(str(dest))
-            logger.info("Uploaded and indexed '%s' — %d chunks", file.filename, chunks)
-            results.append({
-                "filename": file.filename,
-                "status": "indexed",
-                "chunks": chunks,
-            })
+            logger.info("Uploaded and indexed '%s' - %d chunks", filename, chunks)
+            results.append(
+                {
+                    "filename": filename,
+                    "status": "indexed",
+                    "chunks": chunks,
+                }
+            )
         except Exception as e:
-            logger.error("Upload failed for '%s': %s", file.filename, e)
+            logger.error("Upload failed for '%s': %s", filename, e)
             if dest.exists():
                 dest.unlink()
-            results.append({
-                "filename": file.filename,
-                "status": "failed",
-                "reason": str(e),
-            })
+            results.append(
+                {
+                    "filename": filename,
+                    "status": "failed",
+                    "reason": str(e),
+                }
+            )
 
-    return {"uploaded": len(results), "results": results}
+    uploaded_count = sum(1 for result in results if result.get("status") == "indexed")
 
+    return {
+        "uploaded": uploaded_count,
+        "results": results,
+    }
 
 @app.get("/documents")
 async def list_documents():
@@ -376,11 +399,13 @@ async def list_documents():
     files = []
     for f in sorted(DOCS_DIR.iterdir()):
         if f.suffix.lower() in {".pdf", ".txt"} and f.is_file():
-            files.append({
-                "filename": f.name,
-                "size_kb": round(f.stat().st_size / 1024, 1),
-                "type": f.suffix.lower().lstrip("."),
-            })
+            files.append(
+                {
+                    "filename": f.name,
+                    "size_kb": round(f.stat().st_size / 1024, 1),
+                    "type": f.suffix.lower().lstrip("."),
+                }
+            )
     return {"documents": files, "count": len(files)}
 
 

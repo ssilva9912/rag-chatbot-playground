@@ -188,9 +188,7 @@ def test_llm_called_with_context(mock_retriever, mock_llm):
 
 def test_empty_document_text_handled(mock_llm):
     retriever = Mock()
-    retriever.search.return_value = [
-        make_doc("", source="empty.txt", doc_id="1")
-    ]
+    retriever.search.return_value = [make_doc("", source="empty.txt", doc_id="1")]
 
     rag = RAGSystem(retriever=retriever, llm_client=mock_llm)
 
