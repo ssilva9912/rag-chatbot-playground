@@ -3,7 +3,7 @@
 # P3 RAG Chatbot
 This project extends the RAG pipeline from Lab 6 with backend upgrades, persistent session memory, and a fully interactive LLM Playground. It builds on the existing document retrieval and LLM integration to support multi-turn conversations grounded in your indexed documents.
 
-## P3: Streaming & Session Memory
+## P3: Session Memory
 
 P3 introduces persistent session memory, allowing the LLM to track conversation history across turns and answer follow-up questions based on what was previously discussed. Memory queries are automatically detected and handled without retrieving documents, keeping responses accurate and efficient.
 

@@ -6,14 +6,15 @@ Seattle University, ARIN 5360
 @see: https://catalog.seattleu.edu/preview_course_nopop.php?catoid=55&coid=190380
 @version: 2.0.0+w26
 """
-
 import logging
 import os
+import shutil
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse, StreamingResponse
@@ -34,6 +35,12 @@ rag_system = None
 
 # In-memory session store: { session_id: [{"role": ..., "content": ...}, ...] }
 conversation_sessions: dict[str, list] = {}
+
+# Documents directory
+DOCS_DIR = Path("documents")
+
+# Max file size: 20MB
+MAX_FILE_SIZE = 20 * 1024 * 1024
 
 
 class HealthResponse(BaseModel):
@@ -281,7 +288,6 @@ async def rag_stream(request: RAGRequest):
                 prompt=prompt,
                 system_prompt=system_prompt,
                 temperature=request.temperature,
-                # Exclude the current user message — it's already baked into prompt
                 conversation_history=history[:-1],
             ):
                 full_answer.append(token)
@@ -290,13 +296,112 @@ async def rag_stream(request: RAGRequest):
             logger.error("Stream error: %s", e)
             yield "\n[Error: stream interrupted]"
         finally:
-            # Always save session, even on partial responses
             answer = "".join(full_answer)
             if answer:
                 history.append({"role": "assistant", "content": answer})
                 conversation_sessions[session_id] = history
 
     return StreamingResponse(token_generator(), media_type="text/plain")
+
+
+@app.post("/documents/upload")
+async def upload_documents(files: list[UploadFile] = File(...)):
+    """Upload one or more PDF or TXT files to index into the vector store."""
+    if retriever is None:
+        raise HTTPException(status_code=503, detail="Retriever not initialized")
+
+    allowed = {".pdf", ".txt"}
+    DOCS_DIR.mkdir(exist_ok=True)
+
+    results = []
+    for file in files:
+        suffix = Path(file.filename).suffix.lower()
+
+        # Validate file type
+        if suffix not in allowed:
+            results.append({
+                "filename": file.filename,
+                "status": "rejected",
+                "reason": f"unsupported file type '{suffix}' — only .pdf and .txt allowed",
+            })
+            continue
+
+        # Validate file size
+        contents = await file.read()
+        if len(contents) > MAX_FILE_SIZE:
+            results.append({
+                "filename": file.filename,
+                "status": "rejected",
+                "reason": f"file too large — max size is {MAX_FILE_SIZE // (1024*1024)}MB",
+            })
+            continue
+
+        dest = DOCS_DIR / file.filename
+
+        # Handle duplicates
+        if dest.exists():
+            results.append({
+                "filename": file.filename,
+                "status": "skipped",
+                "reason": "file already exists",
+            })
+            continue
+
+        try:
+            dest.write_bytes(contents)
+            chunks = retriever.index_file(str(dest))
+            logger.info("Uploaded and indexed '%s' — %d chunks", file.filename, chunks)
+            results.append({
+                "filename": file.filename,
+                "status": "indexed",
+                "chunks": chunks,
+            })
+        except Exception as e:
+            logger.error("Upload failed for '%s': %s", file.filename, e)
+            if dest.exists():
+                dest.unlink()
+            results.append({
+                "filename": file.filename,
+                "status": "failed",
+                "reason": str(e),
+            })
+
+    return {"uploaded": len(results), "results": results}
+
+
+@app.get("/documents")
+async def list_documents():
+    """List all documents in the documents directory."""
+    DOCS_DIR.mkdir(exist_ok=True)
+    files = []
+    for f in sorted(DOCS_DIR.iterdir()):
+        if f.suffix.lower() in {".pdf", ".txt"} and f.is_file():
+            files.append({
+                "filename": f.name,
+                "size_kb": round(f.stat().st_size / 1024, 1),
+                "type": f.suffix.lower().lstrip("."),
+            })
+    return {"documents": files, "count": len(files)}
+
+
+@app.delete("/documents/{filename}")
+async def delete_document(filename: str):
+    """Delete a document from the documents directory."""
+    # Prevent path traversal
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    dest = DOCS_DIR / filename
+    if not dest.exists():
+        raise HTTPException(status_code=404, detail=f"Document '{filename}' not found")
+
+    try:
+        dest.unlink()
+        logger.info("Deleted document '%s'", filename)
+        return {"filename": filename, "deleted": True}
+    except Exception as e:
+        logger.error("Failed to delete '%s': %s", filename, e)
+        raise HTTPException(status_code=500, detail=f"Failed to delete document: {e}")
 
 
 @app.delete("/rag/session/{session_id}")

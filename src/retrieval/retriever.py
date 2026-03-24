@@ -8,6 +8,7 @@ Seattle University, ARIN 5360
 """
 
 import logging
+from pathlib import Path
 from typing import Optional
 
 from retrieval.embeddings import DocumentEmbedder
@@ -82,6 +83,44 @@ class DocumentRetriever:
             return count
         except Exception as e:
             logger.error("Failed to index documents from '%s': %s", directory, e)
+            raise
+
+    def index_file(self, filepath: str) -> int:
+        """
+        Load and index a single PDF or TXT file.
+
+        Args:
+            filepath: Path to the file to index
+
+        Returns:
+            Number of chunks indexed
+        """
+        path = Path(filepath)
+        before = self.document_count
+
+        try:
+            if path.suffix.lower() == ".pdf":
+                documents = self.loader._load_pdf_file(path)
+            elif path.suffix.lower() == ".txt":
+                documents = self.loader._load_text_file(path)
+            else:
+                raise ValueError(f"Unsupported file type: {path.suffix}")
+
+            if not documents:
+                logger.warning("No content extracted from '%s'", filepath)
+                return 0
+
+            self.store.add_documents(documents)
+
+            if self.use_hybrid and self.bm25_searcher:
+                self.bm25_searcher.index_documents(documents)
+
+            self._indexed = True
+            count = self.document_count - before
+            logger.info("Indexed %d chunks from '%s'", count, filepath)
+            return count
+        except Exception as e:
+            logger.error("Failed to index file '%s': %s", filepath, e)
             raise
 
     def search(
