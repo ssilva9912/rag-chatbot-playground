@@ -17,6 +17,26 @@
         <div id="historyList" class="history-list">
             <div class="empty-state">No searches yet</div>
         </div>
+
+        <!-- Document Manager -->
+        <div class="doc-manager">
+            <div class="doc-manager-header">
+                <h3>Documents</h3>
+                <button class="btn-small" onclick="loadDocumentList()">Refresh</button>
+            </div>
+
+            <!-- Upload -->
+            <label class="upload-label">
+                <input type="file" id="fileUploadInput" accept=".pdf,.txt" multiple hidden onchange="uploadFiles(this.files)">
+                <span class="upload-btn">+ Upload Files</span>
+            </label>
+            <div id="uploadStatus"></div>
+
+            <!-- File list -->
+            <div id="documentList" class="document-list">
+                <div class="empty-state">Click Refresh to load</div>
+            </div>
+        </div>
     </div>
 
     <!-- CENTER PANEL -->

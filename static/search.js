@@ -2,6 +2,7 @@
 let questionHistory = [];
 let currentResults = [];  // Track current results for export
 let currentSessionId = null;  // Short-term memory session ID
+let currentStreamController = null;  // AbortController for the active stream
 
 // Q11: Default system prompt (matches rag.py DEFAULT_SYSTEM_PROMPT)
 const DEFAULT_SYSTEM_PROMPT = `You are a knowledgeable and helpful assistant that answers questions using only the context documents provided to you.
@@ -139,37 +140,102 @@ async function performSearch() {
     }
 }
 
-// RAG query function — maintains session_id across turns for short-term memory
+/**
+ * RAG query using the streaming endpoint (/rag/stream).
+ *
+ * Tokens are appended incrementally to the results panel as they arrive.
+ * A "Stop" button is shown during streaming; clicking it aborts the fetch.
+ * The session_id cookie is read from the first line of the stream if the
+ * backend prefixes it, otherwise it is carried over from the previous turn.
+ *
+ * @param {string} question - The user question to send.
+ * @returns {Promise<string>} - The full accumulated answer text.
+ */
 async function performRAGQuery(question) {
     const systemPrompt = getSystemPrompt();
     const nResults = parseInt(document.getElementById('numResults').value, 10) || 3;
 
     const body = {
-        question: question,
+        question,
         n_context_docs: Math.min(nResults, 10),
         temperature: 0.7,
         system_prompt: systemPrompt,
     };
 
-    // Send session_id if we have one so the backend can look up history
     if (currentSessionId) {
         body.session_id = currentSessionId;
     }
 
-    const response = await fetch('/rag', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(body)
-    });
+    // Show a streaming answer container and a Stop button
+    const resultsDiv = document.getElementById('results');
+    resultsDiv.innerHTML = `
+        <div id="streamAnswer" class="stream-answer"></div>
+        <button id="stopButton" onclick="stopGeneration()" class="stop-button">⏹ Stop</button>
+    `;
+    const answerEl = document.getElementById('streamAnswer');
 
-    const data = await response.json();
+    // Create an AbortController so we can cancel mid-stream
+    currentStreamController = new AbortController();
 
-    // Store the session_id returned by the backend for the next turn
-    if (data.session_id) {
-        currentSessionId = data.session_id;
+    let fullAnswer = '';
+
+    try {
+        const response = await fetch('/rag/stream', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body),
+            signal: currentStreamController.signal,
+        });
+
+        if (!response.ok) {
+            const err = await response.json().catch(() => ({}));
+            answerEl.textContent = `Error: ${err.detail || response.statusText}`;
+            return '';
+        }
+
+        // The backend returns a session_id header when streaming
+        const returnedSessionId = response.headers.get('X-Session-Id');
+        if (returnedSessionId) {
+            currentSessionId = returnedSessionId;
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+
+            const chunk = decoder.decode(value, { stream: true });
+            fullAnswer += chunk;
+
+            // Render incrementally — escape first, then highlight citations
+            answerEl.innerHTML = highlightCitations(escapeHtml(fullAnswer));
+        }
+
+    } catch (err) {
+        if (err.name === 'AbortError') {
+            answerEl.innerHTML += '<em> [generation stopped]</em>';
+        } else {
+            answerEl.textContent = `Stream error: ${err.message}`;
+        }
+    } finally {
+        // Hide the Stop button once streaming is done
+        const stopBtn = document.getElementById('stopButton');
+        if (stopBtn) stopBtn.style.display = 'none';
+        currentStreamController = null;
     }
 
-    return data;
+    return fullAnswer;
+}
+
+/**
+ * Abort the currently running stream, if any.
+ */
+function stopGeneration() {
+    if (currentStreamController) {
+        currentStreamController.abort();
+    }
 }
 
 /**
@@ -402,3 +468,145 @@ function showPromptPreview() {
 function closePromptPreview() {
     document.getElementById("promptPreviewModal").close();
 }
+
+// ===== DOCUMENT MANAGER =====
+
+/**
+ * Load and render the document list.
+ * Files uploaded by this session show a Delete button.
+ * Pre-loaded files show a lock icon — no delete.
+ */
+async function loadDocumentList() {
+    const listEl = document.getElementById('documentList');
+    listEl.innerHTML = '<div class="empty-state">Loading...</div>';
+
+    try {
+        const url = currentSessionId
+            ? `/documents?session_id=${encodeURIComponent(currentSessionId)}`
+            : '/documents';
+
+        const response = await fetch(url);
+        const data = await response.json();
+
+        if (!data.documents || data.documents.length === 0) {
+            listEl.innerHTML = '<div class="empty-state">No documents indexed</div>';
+            return;
+        }
+
+        listEl.innerHTML = data.documents.map(doc => {
+            const name = escapeHtml(doc.filename);
+            const size = escapeHtml(String(doc.size_kb));
+            const type = escapeHtml(doc.type);
+
+            if (doc.owned) {
+                // User uploaded this file — show delete button
+                return `
+                    <div class="doc-item doc-item--owned" id="doc-${name}">
+                        <span class="doc-icon">${type === 'pdf' ? '📄' : '📝'}</span>
+                        <span class="doc-name" title="${name}">${name}</span>
+                        <span class="doc-size">${size} KB</span>
+                        <button class="doc-delete-btn" onclick="deleteDocument('${name}')" title="Delete">🗑</button>
+                    </div>`;
+            } else {
+                // Pre-loaded file — read-only
+                return `
+                    <div class="doc-item doc-item--preloaded" id="doc-${name}">
+                        <span class="doc-icon">${type === 'pdf' ? '📄' : '📝'}</span>
+                        <span class="doc-name" title="${name}">${name}</span>
+                        <span class="doc-size">${size} KB</span>
+                        <span class="doc-lock" title="Pre-loaded — cannot delete">🔒</span>
+                    </div>`;
+            }
+        }).join('');
+
+    } catch (err) {
+        listEl.innerHTML = '<div class="empty-state error">Failed to load documents</div>';
+    }
+}
+
+/**
+ * Upload files to the server, associating them with the current session.
+ * Refreshes the document list on completion.
+ */
+async function uploadFiles(files) {
+    if (!files || files.length === 0) return;
+
+    const statusEl = document.getElementById('uploadStatus');
+    statusEl.textContent = `Uploading ${files.length} file(s)...`;
+
+    // Ensure we have a session_id before uploading so ownership is recorded
+    if (!currentSessionId) {
+        currentSessionId = crypto.randomUUID();
+    }
+
+    const formData = new FormData();
+    for (const file of files) {
+        formData.append('files', file);
+    }
+
+    try {
+        const response = await fetch(
+            `/documents/upload?session_id=${encodeURIComponent(currentSessionId)}`,
+            { method: 'POST', body: formData }
+        );
+        const data = await response.json();
+
+        if (!response.ok) {
+            statusEl.textContent = `Upload failed: ${data.detail || 'Unknown error'}`;
+            return;
+        }
+
+        // Update session_id in case the server minted one
+        if (data.session_id) currentSessionId = data.session_id;
+
+        const indexed = data.results.filter(r => r.status === 'indexed').length;
+        const skipped = data.results.filter(r => r.status === 'skipped').length;
+        const failed  = data.results.filter(r => r.status === 'failed' || r.status === 'rejected').length;
+
+        statusEl.textContent =
+            `✓ ${indexed} indexed` +
+            (skipped ? `, ${skipped} skipped` : '') +
+            (failed  ? `, ${failed} failed`  : '');
+
+        // Reset file input so the same file can be re-selected later
+        document.getElementById('fileUploadInput').value = '';
+
+        await loadDocumentList();
+
+    } catch (err) {
+        statusEl.textContent = `Upload error: ${err.message}`;
+    }
+}
+
+/**
+ * Delete a document the current session uploaded.
+ * The backend enforces ownership — this is just the UI call.
+ */
+async function deleteDocument(filename) {
+    if (!confirm(`Delete "${filename}"? This cannot be undone.`)) return;
+
+    try {
+        const url = `/documents/${encodeURIComponent(filename)}` +
+            (currentSessionId ? `?session_id=${encodeURIComponent(currentSessionId)}` : '');
+
+        const response = await fetch(url, { method: 'DELETE' });
+        const data = await response.json();
+
+        if (!response.ok) {
+            alert(`Could not delete: ${data.detail || 'Unknown error'}`);
+            return;
+        }
+
+        // Remove the item from the UI immediately
+        const el = document.getElementById(`doc-${escapeHtml(filename)}`);
+        if (el) el.remove();
+
+        document.getElementById('uploadStatus').textContent = `✓ "${filename}" deleted`;
+
+    } catch (err) {
+        alert(`Delete error: ${err.message}`);
+    }
+}
+
+// Auto-load document list on page load
+document.addEventListener('DOMContentLoaded', loadDocumentList);

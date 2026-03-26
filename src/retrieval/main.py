@@ -36,12 +36,122 @@ rag_system = None
 # In-memory session store: { session_id: [{"role": ..., "content": ...}, ...] }
 conversation_sessions: dict[str, list] = {}
 
+# Ownership store: { filename: session_id } — pre-loaded files have no entry.
+document_owners: dict[str, str] = {}
+
 # Documents directory
 DOCS_DIR = Path("documents")
 
 # Max file size: 20MB
 MAX_FILE_SIZE = 20 * 1024 * 1024
 
+# Token budget for conversation history (rough char-based estimate: ~4 chars per token)
+# Reserve 2048 tokens for context docs + system prompt + new answer headroom.
+# Remaining budget: (4096 - 2048) * 4 chars = ~8192 chars of history.
+MAX_HISTORY_CHARS = 8_192
+
+# Memory / meta-question keywords — these questions are about the conversation
+# itself, so we skip RAG retrieval and let the LLM answer from history alone.
+_MEMORY_TRIGGERS = (
+    "what did i",
+    "what did you",
+    "what did we",
+    "do you remember",
+    "earlier you said",
+    "you mentioned",
+    "last question",
+    "previous question",
+    "my last",
+    "remind me",
+    "what was",
+    "recap",
+    "summarize our",
+    "summarize this conversation",
+)
+
+
+# ---------------------------------------------------------------------------
+# Helper utilities
+# ---------------------------------------------------------------------------
+
+def _is_memory_query(question: str) -> bool:
+    """Return True if the question is about the conversation history itself.
+
+    When True, RAG retrieval is skipped so the LLM can answer directly from
+    the injected conversation_history without polluting the context with
+    unrelated document chunks.
+
+    Args:
+        question: The user's question string.
+
+    Returns:
+        True if the question appears to be a meta/memory query.
+    """
+    lower = question.lower().strip()
+    return any(lower.startswith(trigger) or trigger in lower for trigger in _MEMORY_TRIGGERS)
+
+
+def _trim_history(history: list[dict], max_chars: int = MAX_HISTORY_CHARS) -> list[dict]:
+    """Trim conversation history to stay within the character budget.
+
+    Removes the *oldest* user/assistant pairs first (pair-wise deletion) so
+    the most recent context is always preserved.  A single message is never
+    split; if one message alone exceeds the budget it is kept as-is so the
+    LLM always receives at least the most recent turn.
+
+    Args:
+        history: List of {"role": ..., "content": ...} dicts (mutated in-place
+                 copy — the original list is not modified).
+        max_chars: Maximum total character budget across all messages.
+
+    Returns:
+        A new list that fits within *max_chars*.
+    """
+    # Work on a shallow copy so we never mutate the session list here
+    trimmed = list(history)
+
+    def _total_chars(msgs: list[dict]) -> int:
+        return sum(len(m.get("content", "")) for m in msgs)
+
+    # Drop oldest pairs (user + assistant) until we fit in the budget.
+    while _total_chars(trimmed) > max_chars and len(trimmed) >= 2:
+        # Find the first user message and its following assistant reply
+        if trimmed[0]["role"] == "user" and len(trimmed) > 1 and trimmed[1]["role"] == "assistant":
+            trimmed = trimmed[2:]  # drop the oldest pair
+        else:
+            # Malformed history (e.g. consecutive user turns) — just drop one
+            trimmed = trimmed[1:]
+
+    return trimmed
+
+
+def build_full_prompt(system_prompt: str, question: str, sources: list[dict]) -> str:
+    """
+    Build the exact prompt string the backend intends to send to the LLM.
+    This keeps prompt-preview formatting consistent with server behavior.
+    """
+    context_blocks = []
+    for i, src in enumerate(sources, start=1):
+        meta = src.get("metadata") or {}
+        source_name = meta.get("source") or src.get("id") or f"Doc {i}"
+        text = src.get("text") or ""
+        context_blocks.append(f"--- [{i}] {source_name} ---\n{text}")
+
+    context_str = "\n\n".join(context_blocks) if context_blocks else "(no context retrieved)"
+
+    return (
+        "SYSTEM:\n"
+        f"{system_prompt}\n\n"
+        "CONTEXT DOCUMENTS:\n"
+        f"{context_str}\n\n"
+        "USER QUESTION:\n"
+        f"{question}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Models
+# ---------------------------------------------------------------------------
 
 class HealthResponse(BaseModel):
     """Response model for health check."""
@@ -90,29 +200,9 @@ class RAGResponse(BaseModel):
     session_id: str  # Always returned so client can pass it on the next turn
 
 
-def build_full_prompt(system_prompt: str, question: str, sources: list[dict]) -> str:
-    """
-    Build the exact prompt string the backend intends to send to the LLM.
-    This keeps prompt-preview formatting consistent with server behavior.
-    """
-    context_blocks = []
-    for i, src in enumerate(sources, start=1):
-        meta = src.get("metadata") or {}
-        source_name = meta.get("source") or src.get("id") or f"Doc {i}"
-        text = src.get("text") or ""
-        context_blocks.append(f"--- [{i}] {source_name} ---\n{text}")
-
-    context_str = "\n\n".join(context_blocks) if context_blocks else "(no context retrieved)"
-
-    return (
-        "SYSTEM:\n"
-        f"{system_prompt}\n\n"
-        "CONTEXT DOCUMENTS:\n"
-        f"{context_str}\n\n"
-        "USER QUESTION:\n"
-        f"{question}"
-    )
-
+# ---------------------------------------------------------------------------
+# Lifespan
+# ---------------------------------------------------------------------------
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -137,6 +227,10 @@ async def lifespan(_app: FastAPI):
     logger.info("Application shutting down (lifespan)...")
 
 
+# ---------------------------------------------------------------------------
+# App
+# ---------------------------------------------------------------------------
+
 app = FastAPI(
     title="Lab 5 Document Retrieval API",
     description="Semantic + Hybrid Search with optional reranking; RAG endpoint with system prompt support.",
@@ -152,6 +246,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
 
 @app.post("/search", response_model=SearchResponse)
 async def search(request: SearchRequest):
@@ -193,11 +291,12 @@ async def rag_query(request: RAGRequest):
     if not (0.0 <= request.temperature <= 1.0):
         raise HTTPException(status_code=400, detail="temperature must be between 0.0 and 1.0")
 
-    # Resolve or create session — always initialize so history is stored by reference
+    # Resolve or create session
     session_id = request.session_id or str(uuid.uuid4())
     if session_id not in conversation_sessions:
         conversation_sessions[session_id] = []
     history = conversation_sessions[session_id]
+
     logger.info(
         "Session: %s | incoming: %s | history: %d msgs",
         session_id,
@@ -206,16 +305,24 @@ async def rag_query(request: RAGRequest):
     )
 
     try:
-        # Add the current user question BEFORE querying so memory queries
-        # can see the full conversation including this turn
+        # Append the user turn before querying so memory queries can see it
         history.append({"role": "user", "content": request.question})
+
+        # Trim history to stay within token budget (pair-wise oldest-first deletion)
+        trimmed_history = _trim_history(history)
+
+        # Skip RAG retrieval for meta/memory questions — let the LLM answer
+        # purely from conversation history to avoid irrelevant document noise.
+        skip_retrieval = _is_memory_query(request.question)
+        if skip_retrieval:
+            logger.info("Memory query detected — skipping RAG retrieval for: %r", request.question)
 
         result = rag_system.query(
             question=request.question,
-            n_results=request.n_context_docs,
+            n_results=0 if skip_retrieval else request.n_context_docs,
             temperature=request.temperature,
             system_prompt=request.system_prompt,
-            conversation_history=history,
+            conversation_history=trimmed_history,
         )
 
         sources = result.get("sources", [])
@@ -228,9 +335,10 @@ async def rag_query(request: RAGRequest):
             status = 504 if error_key == "timeout" else 502
             raise HTTPException(status_code=status, detail=result["answer"])
 
-        # Append the assistant response and save session
+        # Append assistant reply and persist trimmed history back to session
         history.append({"role": "assistant", "content": result["answer"]})
-        conversation_sessions[session_id] = history
+        # Re-trim after appending the new assistant turn
+        conversation_sessions[session_id] = _trim_history(history)
 
         return RAGResponse(
             question=result["question"],
@@ -266,29 +374,38 @@ async def rag_stream(request: RAGRequest):
     if not (0.0 <= request.temperature <= 1.0):
         raise HTTPException(status_code=400, detail="temperature must be between 0.0 and 1.0")
 
-    # Resolve or create session — always initialize so history is stored by reference
+    # Resolve or create session
     session_id = request.session_id or str(uuid.uuid4())
     if session_id not in conversation_sessions:
         conversation_sessions[session_id] = []
     history = conversation_sessions[session_id]
 
-    # Retrieve docs and build prompt
-    retrieved = rag_system.retriever.search(request.question, n_results=request.n_context_docs)
+    # Skip retrieval for memory/meta questions
+    skip_retrieval = _is_memory_query(request.question)
+    if skip_retrieval:
+        logger.info("Memory query detected (stream) — skipping retrieval for: %r", request.question)
+
+    # Retrieve docs and build prompt (skipped for memory queries)
+    n_results = 0 if skip_retrieval else request.n_context_docs
+    retrieved = rag_system.retriever.search(request.question, n_results=n_results) if not skip_retrieval else []
     context = rag_system._build_context(retrieved)
     prompt = rag_system._create_prompt(request.question, context)
     system_prompt = rag_system._get_system_prompt(request.system_prompt)
 
-    # Append user message — assistant message added after streaming completes
+    # Append user message and trim before sending
     history.append({"role": "user", "content": request.question})
+    trimmed_history = _trim_history(history)
 
-    def token_generator():
+    async def token_generator():
         full_answer = []
         try:
-            for token in rag_system.llm_client.generate_stream(
+            # Use the fully-async httpx client so every token is flushed
+            # to the browser immediately without blocking the event loop.
+            async for token in rag_system.llm_client.generate_stream_async(
                 prompt=prompt,
                 system_prompt=system_prompt,
                 temperature=request.temperature,
-                conversation_history=history[:-1],
+                conversation_history=trimmed_history[:-1],
             ):
                 full_answer.append(token)
                 yield token
@@ -299,13 +416,20 @@ async def rag_stream(request: RAGRequest):
             answer = "".join(full_answer)
             if answer:
                 history.append({"role": "assistant", "content": answer})
-                conversation_sessions[session_id] = history
+                conversation_sessions[session_id] = _trim_history(history)
 
-    return StreamingResponse(token_generator(), media_type="text/plain")
+    headers = {
+        "X-Accel-Buffering": "no",  # disable nginx/proxy buffering
+        "Cache-Control": "no-cache",
+    }
+    return StreamingResponse(token_generator(), media_type="text/plain", headers=headers)
 
 
 @app.post("/documents/upload")
-async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, object]:
+async def upload_documents(
+    files: list[UploadFile] = File(...),
+    session_id: Optional[str] = None,
+) -> dict[str, object]:
     """Upload one or more PDF or TXT files to index into the vector store."""
     if retriever is None:
         raise HTTPException(status_code=503, detail="Retriever not initialized")
@@ -313,107 +437,78 @@ async def upload_documents(files: list[UploadFile] = File(...)) -> dict[str, obj
     allowed = {".pdf", ".txt"}
     DOCS_DIR.mkdir(exist_ok=True)
 
+    # Track ownership — use provided session_id or mint a new one
+    owner = session_id or str(uuid.uuid4())
+
     results: list[dict[str, object]] = []
 
     for file in files:
         filename = file.filename
         if not filename:
-            results.append(
-                {
-                    "filename": None,
-                    "status": "rejected",
-                    "reason": "Missing filename",
-                }
-            )
+            results.append({"filename": None, "status": "rejected", "reason": "Missing filename"})
             continue
 
         suffix = Path(filename).suffix.lower()
 
         if suffix not in allowed:
-            results.append(
-                {
-                    "filename": filename,
-                    "status": "rejected",
-                    "reason": f"unsupported file type '{suffix}' — only .pdf and .txt allowed",
-                }
-            )
+            results.append({
+                "filename": filename,
+                "status": "rejected",
+                "reason": f"unsupported file type '{suffix}' — only .pdf and .txt allowed",
+            })
             continue
 
         contents = await file.read()
         if len(contents) > MAX_FILE_SIZE:
-            results.append(
-                {
-                    "filename": filename,
-                    "status": "rejected",
-                    "reason": f"file too large — max size is {MAX_FILE_SIZE // (1024 * 1024)}MB",
-                }
-            )
+            results.append({
+                "filename": filename,
+                "status": "rejected",
+                "reason": f"file too large — max size is {MAX_FILE_SIZE // (1024 * 1024)}MB",
+            })
             continue
 
         dest = DOCS_DIR / filename
 
         if dest.exists():
-            results.append(
-                {
-                    "filename": filename,
-                    "status": "skipped",
-                    "reason": "file already exists",
-                }
-            )
+            results.append({"filename": filename, "status": "skipped", "reason": "file already exists"})
             continue
 
         try:
             dest.write_bytes(contents)
             chunks = retriever.index_file(str(dest))
             logger.info("Uploaded and indexed '%s' - %d chunks", filename, chunks)
-            results.append(
-                {
-                    "filename": filename,
-                    "status": "indexed",
-                    "chunks": chunks,
-                }
-            )
+            document_owners[filename] = owner
+            results.append({"filename": filename, "status": "indexed", "chunks": chunks})
         except Exception as e:
             logger.error("Upload failed for '%s': %s", filename, e)
             if dest.exists():
                 dest.unlink()
-            results.append(
-                {
-                    "filename": filename,
-                    "status": "failed",
-                    "reason": str(e),
-                }
-            )
+            results.append({"filename": filename, "status": "failed", "reason": str(e)})
 
     uploaded_count = sum(1 for result in results if result.get("status") == "indexed")
-
-    return {
-        "uploaded": uploaded_count,
-        "results": results,
-    }
+    return {"uploaded": uploaded_count, "results": results, "session_id": owner}
 
 
 @app.get("/documents")
-async def list_documents():
-    """List all documents in the documents directory."""
+async def list_documents(session_id: Optional[str] = None):
+    """List all documents, flagging which ones the caller owns."""
     DOCS_DIR.mkdir(exist_ok=True)
     files = []
     for f in sorted(DOCS_DIR.iterdir()):
         if f.suffix.lower() in {".pdf", ".txt"} and f.is_file():
-            files.append(
-                {
-                    "filename": f.name,
-                    "size_kb": round(f.stat().st_size / 1024, 1),
-                    "type": f.suffix.lower().lstrip("."),
-                }
-            )
+            owner = document_owners.get(f.name)
+            files.append({
+                "filename": f.name,
+                "size_kb": round(f.stat().st_size / 1024, 1),
+                "type": f.suffix.lower().lstrip("."),
+                "owned": owner is not None and owner == session_id,
+            })
     return {"documents": files, "count": len(files)}
 
 
 @app.delete("/documents/{filename}")
-async def delete_document(filename: str):
-    """Delete a document from the documents directory."""
-    # Prevent path traversal
+async def delete_document(filename: str, session_id: Optional[str] = None):
+    """Delete a document — only the uploading session may delete it."""
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
 
@@ -421,8 +516,15 @@ async def delete_document(filename: str):
     if not dest.exists():
         raise HTTPException(status_code=404, detail=f"Document '{filename}' not found")
 
+    owner = document_owners.get(filename)
+    if owner is None:
+        raise HTTPException(status_code=403, detail="This file is pre-loaded and cannot be deleted.")
+    if owner != session_id:
+        raise HTTPException(status_code=403, detail="You can only delete files you uploaded.")
+
     try:
         dest.unlink()
+        document_owners.pop(filename, None)
         logger.info("Deleted document '%s'", filename)
         return {"filename": filename, "deleted": True}
     except Exception as e:
@@ -474,3 +576,4 @@ if __name__ == "__main__":
     print("To run this application:")
     print("uv run uvicorn src.retrieval.main:app --reload")
     print("\nThen open: http://localhost:8000")
+# syntax check

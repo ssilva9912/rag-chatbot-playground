@@ -1,28 +1,44 @@
-[![CI](https://github.com/AartiDashore/lab5/actions/workflows/ci.yml/badge.svg)](https://github.com/AartiDashore/lab5/actions/workflows/ci.yml)
-
+[![CI](https://github.com/ssilva9912/Chatbot-P3/actions/workflows/ci.yml/badge.svg)](https://github.com/ssilva9912/Chatbot-P3/actions/workflows/ci.yml)
 # P3 RAG Chatbot
 This project extends the RAG pipeline from Lab 6 with backend upgrades, persistent session memory, and a fully interactive LLM Playground. It builds on the existing document retrieval and LLM integration to support multi-turn conversations grounded in your indexed documents.
 
-## P3: Session Memory
+## P3: File Upload Update
 
-P3 introduces persistent session memory, allowing the LLM to track conversation history across turns and answer follow-up questions based on what was previously discussed. Memory queries are automatically detected and handled without retrieving documents, keeping responses accurate and efficient.
+This update introduces the ability for users to add their own files into the vector database. Processing and Chunking happens in real time.
+Document management UI has been added along with measures for handling duplicates.
+
+The method ____
+
 
 ## Feature Progression
 
-| Feature | Lab 3 | Lab 4 | P2 | Lab 5 | Lab 6 | P3 |
-|---------|-------|-------|-----|-------|-----|----|
-| **Text file support** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **PDF support** | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Document chunking** | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Semantic search** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Cross-encoder reranking** | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| **Hybrid search (RRF+BM25)** | ❌ | ❌ | ✅* | ✅* | ✅* | ✅* |
-| **CI/CD Pipeline** | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| **RAG with LLM** | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| **LLM Playground UI** | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| **Streaming responses** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| **Session memory** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| **System prompt customization** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Feature                                                    | Lab 3 | Lab 4 | P2 | Lab 5 | Lab 6 | P3 |
+|------------------------------------------------------------|-------|-------|-----|-------|-----|----|
+| **Text file support**                                      | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **PDF support**                                            | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Document chunking**                                      | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Semantic search**                                        | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Cross-encoder reranking**                                | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| **Hybrid search (RRF+BM25)**                               | ❌ | ❌ | ✅* | ✅* | ✅* | ✅* |
+| **CI/CD Pipeline**                                         | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| **RAG with LLM**                                           | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| **LLM Playground UI**                                      | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| **Streaming responses (Option C)**                                   | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **Session memory (Option A)**                              | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **System prompt customization **                           | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **Allows for user document upload PDF and txt (option E)** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+
+
+
+### New features Post P3
+
+- Added POST /upload endpoint for the user to upload their PDF or txt file.
+- Automatic chunking and indexing into the existing vector DB
+- Real time feedback for upload, and document management UI.
+
+### Fixed bugs
+
+-
 
 
 ### New Features in P3
@@ -103,11 +119,11 @@ Verify Ollama is running:
 Ollama runs automatically in the background after installation. The default endpoint is http://localhost:11434.
 
 # Example Queries:
-![playground_interface](images/lab6_playground_interface.png)
+![img.png](img.png)
 
 
 # Code Coverage:
-![code_coverage](images/lab6_code_coverage.png)
+![img_1.png](img_1.png)
 
 ### Checking Out Assignment Code
 
@@ -271,30 +287,44 @@ P3/
 │ 
 ├── src/retrieval/         # Source code
 │   ├── __init__.py
+│   ├── config.py          # Configs LLM
 │   ├── embeddings.py      # Document embedder
-│   ├── loader.py          # Document loader
-│   ├── store.py           # Vector store
-│   ├── retriever.py       # Main retriever
-│   ├── reranker.py        # Document reranker
 │   ├── hybrid.py          # Hybrid searcher
-│   ├── llm.py             # NEW: LLM client (Ollama/OpenAI)
+│   ├── llm.py             # LLM client (Ollama/OpenAI)
+│   ├── loader.py          # Document loader
+│   ├── main.py            # FastAPI application (updated)
 │   ├── rag.py             # NEW: RAG pipeline
-│   └── main.py            # FastAPI application (updated)
-├── tests/                 # Test files
-│   ├── test_reranker.py   
-│   ├── test_hybrid.py     
-│   ├── test_llm.py        # NEW: LLM client (Ollama/OpenAI)
-│   ├── test_rag.py        # NEW: RAG pipeline
-│   ├── test_p2_reranking.py
-│   ├── test_p2_hybrid.py
-│   ├── ...
-│   └── data/              
+│   ├── reranker.py        # Document reranker
+│   ├── retriever.py       # Main retriever
+│   └── store.py           # Vector store
+│
+│
 ├── static/
 │   ├── index.html # ENHANCED
 │   ├── search.js  # ENHANCED
 │   └── style.css  # ENHANCED
+│
+│
+├── tests/                 # Test files
+│   ├── __init__.py
+│   ├── test_chunking.py   
+│   ├── test_embeddings.py   
+│   ├── test_hybrid.py 
+│   ├── test_integration.py       
+│   ├── test_llm.py        # LLM client (Ollama)
+│   ├── test_loader.py   
+│   ├── test_p2_hybrid.py
+│   ├── test_p2_reranking.py
+│   ├── test_rag.py        # RAG pipeline
+│   ├── test_reranker.py      
+│   ├── test_retriever.py        
+│   ├── test_smoke.py
+│   ├── test_store.py 
+│   ├── test_upload.py           
+│   └── data/              # early sample docs
+
 │               # Web interface
-├── documents/             # Sample documents
+├── documents/             # documents that are stored in the VDB
 └── pyproject.toml         # Project configuration
 ```
 
@@ -364,8 +394,5 @@ Documents are automatically chunked if they exceed 500 characters:
 
 Place .txt files in the `documents/` directory and restart the server. Documents are indexed automatically on startup.
 
-## Screenshot
-The UI hasn't changed from Lab 4.
-After placing the Dracula book in the documents/ directory, the server loads it as chunks.
-![lab 5 webshot.png](images/lab%205%20webshot.png)
+
 
