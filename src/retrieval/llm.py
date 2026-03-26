@@ -1,16 +1,6 @@
 """LLM client module supporting Ollama and OpenAI-compatible APIs.
 @author: Aarti Dashore, Sebastian Silva Arcos
 Seattle University, ARIN 5360
-@see: https://catalog.seattleu.edu/preview_course_nopop.php?catoid=55&coid
-=190380
-@version: 4.0.0+w26
-"""
-
-"""LLM client module supporting Ollama and OpenAI-compatible APIs.
-@author: Aarti Dashore, Sebastian Silva Arcos
-Seattle University, ARIN 5360
-@see: https://catalog.seattleu.edu/preview_course_nopop.php?catoid=55&coid
-=190380
 @version: 4.0.0+w26
 """
 
@@ -221,7 +211,9 @@ class LLMClient:
             logger.error("Async LLM stream timed out after %.1fs", self.timeout)
             raise RuntimeError(f"Stream request to LLM timed out after {self.timeout} seconds.")
         except httpx.HTTPStatusError as e:
-            logger.error("Async LLM stream HTTP error %s: %s", e.response.status_code, e.response.text)
+            logger.error(
+                "Async LLM stream HTTP error %s: %s", e.response.status_code, e.response.text
+            )
             raise RuntimeError(
                 f"LLM stream request failed with status {e.response.status_code}: {e.response.text}"
             )

@@ -74,6 +74,7 @@ _MEMORY_TRIGGERS = (
 # Helper utilities
 # ---------------------------------------------------------------------------
 
+
 def _is_memory_query(question: str) -> bool:
     """Return True if the question is about the conversation history itself.
 
@@ -153,6 +154,7 @@ def build_full_prompt(system_prompt: str, question: str, sources: list[dict]) ->
 # Models
 # ---------------------------------------------------------------------------
 
+
 class HealthResponse(BaseModel):
     """Response model for health check."""
 
@@ -204,6 +206,7 @@ class RAGResponse(BaseModel):
 # Lifespan
 # ---------------------------------------------------------------------------
 
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     try:
@@ -250,6 +253,7 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+
 
 @app.post("/search", response_model=SearchResponse)
 async def search(request: SearchRequest):
@@ -387,7 +391,11 @@ async def rag_stream(request: RAGRequest):
 
     # Retrieve docs and build prompt (skipped for memory queries)
     n_results = 0 if skip_retrieval else request.n_context_docs
-    retrieved = rag_system.retriever.search(request.question, n_results=n_results) if not skip_retrieval else []
+    retrieved = (
+        rag_system.retriever.search(request.question, n_results=n_results)
+        if not skip_retrieval
+        else []
+    )
     context = rag_system._build_context(retrieved)
     prompt = rag_system._create_prompt(request.question, context)
     system_prompt = rag_system._get_system_prompt(request.system_prompt)
@@ -451,26 +459,32 @@ async def upload_documents(
         suffix = Path(filename).suffix.lower()
 
         if suffix not in allowed:
-            results.append({
-                "filename": filename,
-                "status": "rejected",
-                "reason": f"unsupported file type '{suffix}' — only .pdf and .txt allowed",
-            })
+            results.append(
+                {
+                    "filename": filename,
+                    "status": "rejected",
+                    "reason": f"unsupported file type '{suffix}' — only .pdf and .txt allowed",
+                }
+            )
             continue
 
         contents = await file.read()
         if len(contents) > MAX_FILE_SIZE:
-            results.append({
-                "filename": filename,
-                "status": "rejected",
-                "reason": f"file too large — max size is {MAX_FILE_SIZE // (1024 * 1024)}MB",
-            })
+            results.append(
+                {
+                    "filename": filename,
+                    "status": "rejected",
+                    "reason": f"file too large — max size is {MAX_FILE_SIZE // (1024 * 1024)}MB",
+                }
+            )
             continue
 
         dest = DOCS_DIR / filename
 
         if dest.exists():
-            results.append({"filename": filename, "status": "skipped", "reason": "file already exists"})
+            results.append(
+                {"filename": filename, "status": "skipped", "reason": "file already exists"}
+            )
             continue
 
         try:
@@ -497,12 +511,14 @@ async def list_documents(session_id: Optional[str] = None):
     for f in sorted(DOCS_DIR.iterdir()):
         if f.suffix.lower() in {".pdf", ".txt"} and f.is_file():
             owner = document_owners.get(f.name)
-            files.append({
-                "filename": f.name,
-                "size_kb": round(f.stat().st_size / 1024, 1),
-                "type": f.suffix.lower().lstrip("."),
-                "owned": owner is not None and owner == session_id,
-            })
+            files.append(
+                {
+                    "filename": f.name,
+                    "size_kb": round(f.stat().st_size / 1024, 1),
+                    "type": f.suffix.lower().lstrip("."),
+                    "owned": owner is not None and owner == session_id,
+                }
+            )
     return {"documents": files, "count": len(files)}
 
 
@@ -518,7 +534,9 @@ async def delete_document(filename: str, session_id: Optional[str] = None):
 
     owner = document_owners.get(filename)
     if owner is None:
-        raise HTTPException(status_code=403, detail="This file is pre-loaded and cannot be deleted.")
+        raise HTTPException(
+            status_code=403, detail="This file is pre-loaded and cannot be deleted."
+        )
     if owner != session_id:
         raise HTTPException(status_code=403, detail="You can only delete files you uploaded.")
 
