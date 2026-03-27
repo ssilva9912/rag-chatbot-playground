@@ -4,13 +4,12 @@ Seattle University, ARIN 5360
 @version: 4.0.0+w26
 """
 
-from unittest.mock import patch, AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
-from retrieval.main import app, _is_memory_query, _trim_history
-
+from retrieval.main import _is_memory_query, _trim_history, app
 
 # ---------------------------------------------------------------------------
 # _is_memory_query unit tests
@@ -185,7 +184,7 @@ class TestDocumentOwnership:
 
     def test_delete_wrong_session_returns_403(self, client):
         """A session that did not upload the file must get 403."""
-        from retrieval.main import document_owners, DOCS_DIR
+        from retrieval.main import DOCS_DIR, document_owners
 
         # File must exist on disk or endpoint returns 404 before checking ownership
         DOCS_DIR.mkdir(exist_ok=True)
@@ -205,7 +204,8 @@ class TestDocumentOwnership:
         """The owning session should be able to delete the file."""
         import shutil
         from pathlib import Path
-        from retrieval.main import document_owners, DOCS_DIR
+
+        from retrieval.main import DOCS_DIR, document_owners
 
         # Create a dummy file in the documents directory
         DOCS_DIR.mkdir(exist_ok=True)
@@ -244,7 +244,7 @@ class TestDocumentOwnership:
             assert owned[0]["owned"] is True
 
         # Cleanup
-        from retrieval.main import document_owners, DOCS_DIR
+        from retrieval.main import DOCS_DIR, document_owners
 
         document_owners.pop("ownership_test.txt", None)
         p = DOCS_DIR / "ownership_test.txt"

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from retrieval.main import DOCS_DIR, app, _trim_history, document_owners
+from retrieval.main import DOCS_DIR, _trim_history, app, document_owners
 
 
 @pytest.fixture
