@@ -7,9 +7,6 @@ This project extends the RAG pipeline from Lab 6 with backend upgrades, persiste
 This update introduces the ability for users to add their own files into the vector database. Processing and Chunking happens in real time.
 Document management UI has been added along with measures for handling duplicates.
 
-The method ____
-
-
 ## Feature Progression
 
 | Feature                                                    | Lab 3 | Lab 4 | P2 | Lab 5 | Lab 6 | P3 |
@@ -35,11 +32,6 @@ The method ____
 - Added POST /upload endpoint for the user to upload their PDF or txt file.
 - Automatic chunking and indexing into the existing vector DB
 - Real time feedback for upload, and document management UI.
-
-### Fixed bugs
-
--
-
 
 ### New Features in P3
 
@@ -123,7 +115,7 @@ Ollama runs automatically in the background after installation. The default endp
 
 
 # Code Coverage:
-![img_1.png](img_1.png)
+![img_2.png](img_2.png)
 
 ### Checking Out Assignment Code
 
@@ -300,9 +292,13 @@ P3/
 │
 │
 ├── static/
-│   ├── index.html # ENHANCED
-│   ├── search.js  # ENHANCED
-│   └── style.css  # ENHANCED
+│   ├── index.html 
+│   ├── playground.css  # NEW
+│   ├── playground.html  # NEW
+│   ├── playground.js  # NEW
+│   ├── search.js  
+│   └── style.css  
+│
 │
 │
 ├── tests/                 # Test files
@@ -312,10 +308,14 @@ P3/
 │   ├── test_hybrid.py 
 │   ├── test_integration.py       
 │   ├── test_llm.py        # LLM client (Ollama)
+│   ├── test_llm_async.py  
 │   ├── test_loader.py   
+│   ├── test_main_coverage.py  
+│   ├── test_main_new.py  
 │   ├── test_p2_hybrid.py
 │   ├── test_p2_reranking.py
 │   ├── test_rag.py        # RAG pipeline
+│   ├── test_rag_coverage.py       
 │   ├── test_reranker.py      
 │   ├── test_retriever.py        
 │   ├── test_smoke.py
