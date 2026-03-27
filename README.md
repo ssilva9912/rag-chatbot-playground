@@ -29,7 +29,7 @@ Document management UI has been added along with measures for handling duplicate
 
 ### New features Post P3
 
-- Added POST /upload endpoint for the user to upload their PDF or txt file.
+- Added POST /upload endpoint for the user to upload their PDF or txt. file.
 - Automatic chunking and indexing into the existing vector DB
 - Real time feedback for upload, and document management UI.
 
