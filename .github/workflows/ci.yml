@@ -7,9 +7,8 @@ on:
     branches: [ main ]
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
-
     steps:
     - uses: actions/checkout@v4
 
@@ -20,6 +19,14 @@ jobs:
 
     - name: Set up Python
       run: uv python install 3.11
+
+    - name: Cache uv dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/uv
+        key: ${{ runner.os }}-uv-${{ hashFiles('**/pyproject.toml', '**/uv.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-uv-
 
     - name: Install dependencies
       run: uv sync
@@ -33,5 +40,42 @@ jobs:
     - name: Type check with mypy
       run: uv run mypy src
 
-    - name: Run tests with pytest
-      run: uv run pytest --cov=src/retrieval --cov-report=xml --cov-report=term
+  test:
+    runs-on: ubuntu-latest
+    needs: lint  # Only run tests if linting passes
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        version: "latest"
+
+    - name: Set up Python
+      run: uv python install 3.11
+
+    - name: Cache uv dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/uv
+        key: ${{ runner.os }}-uv-${{ hashFiles('**/pyproject.toml', '**/uv.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-uv-
+
+    - name: Install dependencies
+      run: uv sync --extra dev
+
+    - name: Install pytest-xdist
+      run: uv add pytest-xdist --dev
+
+    - name: Run tests with pytest (parallel)
+      run: uv run pytest -n auto --cov=src/retrieval --cov-report=xml
+      # Removed --cov-report=term (not needed in CI, slows things down)
+      # -n auto uses all available CPU cores via pytest-xdist
+
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v4
+      with:
+        file: ./coverage.xml
+        fail_ci_if_error: false  # Don't fail the build if Codecov is down

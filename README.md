@@ -1,6 +1,6 @@
 [![CI](https://github.com/ssilva9912/Chatbot-P3/actions/workflows/ci.yml/badge.svg)](https://github.com/ssilva9912/Chatbot-P3/actions/workflows/ci.yml)
 # P3 RAG Chatbot
-This project extends the RAG pipeline from Lab 6 with backend upgrades, persistent session memory, and a fully interactive LLM Playground. It builds on the existing document retrieval and LLM integration to support multi-turn conversations grounded in your indexed documents.
+This project extends the RAG pipeline from Lab 6 with backend upgrades, persistent session memory, and a fully interactive LLM Playground. It builds on the existing document retrieval and LLM integration to support multi-turn conversations grounded in the indexed documents.
 
 ## P3: File Upload Update
 
