@@ -1,4 +1,4 @@
-[![CI](https://github.com/ssilva9912/Chatbot-P3/actions/workflows/ci.yml/badge.svg)](https://github.com/ssilva9912/Chatbot-P3/actions/workflows/ci.yml)
+[![CI](https://github.com/ssilva9912/rag-chatbot-playground/actions/workflows/ci.yml/badge.svg)](https://github.com/ssilva9912/rag-chatbot-playground/actions/workflows/ci.yml)
 # P3 RAG Chatbot
 This project extends the RAG pipeline from Lab 6 with backend upgrades, persistent session memory, and a fully interactive LLM Playground. It builds on the existing document retrieval and LLM integration to support multi-turn conversations grounded in the indexed documents.
 
@@ -6,6 +6,14 @@ This project extends the RAG pipeline from Lab 6 with backend upgrades, persiste
 
 This update introduces the ability for users to add their own files into the vector database. Processing and Chunking happens in real time.
 Document management UI has been added along with measures for handling duplicates.
+
+## Contributors
+
+This project grew out of a team lab, [AartiDashore/lab5](https://github.com/AartiDashore/lab5), built on course starter code.
+
+- **Aarti Dashore** ([@AartiDashore](https://github.com/AartiDashore)): the original LLM client (`llm.py`), RAG module (`rag.py`) and RAG query endpoint, tests for the client and RAG module, environment-based configuration, search result cards and search history improvements, and Lab 6 documentation.
+- **Sebastian Silva** ([@ssilva9912](https://github.com/ssilva9912)): the CI pipeline, the three-panel search interface, the LLM Playground, and the P3 work: streaming responses, session memory, document upload and management, token trimming, and expanded tests.
+- **Kevin Lundeen**: the course solution code this project builds on, including document loading, embeddings, vector store, hybrid search and reranking.
 
 ## Feature Progression
 
